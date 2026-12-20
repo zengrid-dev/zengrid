@@ -87,6 +87,13 @@ export type {
 } from './rendering/col-pin/col-pin';
 export { resolveColumnPin } from './rendering/col-pin/col-pin';
 
+// Rendering - Full-width rows (provider hook; enterprise supplies the implementation)
+export type {
+  FullWidthRowProvider,
+  FullWidthRowContext,
+  FullWidthRowResult,
+} from './rendering/full-width/full-width';
+
 // Rendering - Column groups (provider hook; enterprise supplies the implementation)
 export type {
   ColumnGroupProvider,
@@ -321,6 +328,17 @@ export { TextEditor } from './editing/text';
 export type { CheckboxEditorOptions, createCheckboxEditor } from './editing/checkbox';
 export { CheckboxEditor } from './editing/checkbox';
 
+export type { LargeTextEditorOptions, createLargeTextEditor } from './editing/large-text';
+export { LargeTextEditor } from './editing/large-text';
+
+// Full-row editing (editType: 'fullRow')
+export { RowEditorManager } from './editing/row-editor-manager';
+export type {
+  RowEditorManagerOptions,
+  RowEditChange,
+  RowValidator,
+} from './editing/row-editor-manager';
+
 // DateTime Editors - New infrastructure
 export {
   DateEditor,
@@ -461,6 +479,9 @@ export type { LifecyclePluginOptions } from './plugins';
 // Grid Namespaced APIs
 export type { SortApi } from './grid/api';
 export type { FilterApi } from './grid/api';
+export type { EditingApi } from './grid/api';
+export type { SelectionApi } from './grid/api';
+export type { UndoRedoApi, UndoRedoChange } from './grid/api';
 export type { PaginationApi } from './grid/api';
 export type { ColumnApi } from './grid/api';
 export type { ScrollApi } from './grid/api';

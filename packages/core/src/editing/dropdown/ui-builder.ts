@@ -19,12 +19,13 @@ export function createSearchInput(
 
   input.style.width = '100%';
   input.style.height = '100%';
-  input.style.border = '2px solid #4CAF50';
+  input.style.border = '2px solid var(--zg-border-editing, #4CAF50)';
   input.style.outline = 'none';
   input.style.padding = '4px 8px';
   input.style.fontSize = '13px';
   input.style.fontFamily = 'inherit';
-  input.style.backgroundColor = '#fff';
+  input.style.backgroundColor = 'var(--zg-bg-editing, #fff)';
+  input.style.color = 'var(--zg-text-primary, #1e293b)';
   input.style.boxSizing = 'border-box';
 
   return input;
@@ -45,12 +46,13 @@ export function createDisplayElement(
 
   display.style.width = '100%';
   display.style.height = '100%';
-  display.style.border = '2px solid #4CAF50';
+  display.style.border = '2px solid var(--zg-border-editing, #4CAF50)';
   display.style.outline = 'none';
   display.style.padding = '4px 8px';
   display.style.fontSize = '13px';
   display.style.fontFamily = 'inherit';
-  display.style.backgroundColor = '#fff';
+  display.style.backgroundColor = 'var(--zg-bg-editing, #fff)';
+  display.style.color = 'var(--zg-text-primary, #1e293b)';
   display.style.boxSizing = 'border-box';
   display.style.cursor = 'pointer';
   display.style.userSelect = 'none';
@@ -79,8 +81,9 @@ export function createDropdownMenu(options: DropdownEditorNormalizedOptions): HT
   menu.style.width = '100%';
   menu.style.maxHeight = `${options.maxHeight}px`;
   menu.style.overflowY = 'auto';
-  menu.style.backgroundColor = '#fff';
-  menu.style.border = '1px solid #ccc';
+  menu.style.backgroundColor = 'var(--zg-bg-primary, #fff)';
+  menu.style.color = 'var(--zg-text-primary, #1e293b)';
+  menu.style.border = '1px solid var(--zg-border-color, #ccc)';
   menu.style.borderTop = 'none';
   menu.style.boxShadow = '0 4px 6px rgba(0, 0, 0, 0.1)';
   menu.style.zIndex = '1000';
@@ -151,10 +154,10 @@ export function createOptionElement(
   if (option.disabled) {
     optionElement.classList.add('disabled');
     optionElement.setAttribute('aria-disabled', 'true');
-    optionElement.style.color = '#ccc';
+    optionElement.style.color = 'var(--zg-text-disabled, #ccc)';
   } else {
     optionElement.addEventListener('mouseenter', () => {
-      optionElement.style.backgroundColor = '#f5f5f5';
+      optionElement.style.backgroundColor = 'var(--zg-bg-hover, #f5f5f5)';
     });
     optionElement.addEventListener('mouseleave', () => {
       if (!selectedValues.has(option.value)) {
@@ -166,14 +169,14 @@ export function createOptionElement(
   if (selectedValues.has(option.value)) {
     optionElement.classList.add('selected');
     optionElement.setAttribute('aria-selected', 'true');
-    optionElement.style.backgroundColor = '#e3f2fd';
-    optionElement.style.color = '#1976d2';
+    optionElement.style.backgroundColor = 'var(--zg-bg-selected, #e3f2fd)';
+    optionElement.style.color = 'var(--zg-text-primary, #1976d2)';
   }
 
   if (index === highlightedIndex) {
     optionElement.classList.add('highlighted');
-    optionElement.style.backgroundColor = '#f0f0f0';
-    optionElement.style.outline = '2px solid #4CAF50';
+    optionElement.style.backgroundColor = 'var(--zg-bg-hover, #f0f0f0)';
+    optionElement.style.outline = '2px solid var(--zg-border-focus, #4CAF50)';
   }
 
   if (!option.disabled) {
@@ -204,7 +207,7 @@ export function renderFilteredOptions(
     noResults.className = `${className}-no-results`;
     noResults.textContent = 'No results found';
     noResults.style.padding = '8px';
-    noResults.style.color = '#999';
+    noResults.style.color = 'var(--zg-text-secondary, #999)';
     noResults.style.textAlign = 'center';
     dropdownMenu.appendChild(noResults);
     return;
@@ -221,9 +224,9 @@ export function renderFilteredOptions(
       groupHeader.style.padding = '6px 8px';
       groupHeader.style.fontWeight = 'bold';
       groupHeader.style.fontSize = '11px';
-      groupHeader.style.color = '#666';
+      groupHeader.style.color = 'var(--zg-text-secondary, #666)';
       groupHeader.style.textTransform = 'uppercase';
-      groupHeader.style.borderTop = '1px solid #eee';
+      groupHeader.style.borderTop = '1px solid var(--zg-border-color, #eee)';
       dropdownMenu.appendChild(groupHeader);
     }
 

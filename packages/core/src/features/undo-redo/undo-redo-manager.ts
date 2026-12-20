@@ -232,6 +232,8 @@ export class UndoRedoManager {
     newValue: any;
   }> = [];
   private batchEditTimer: number | null = null;
+  /** setValue callback for the in-progress grouped batch, so it can be flushed on undo. */
+  private pendingSetValue: ((row: number, col: number, value: any) => void) | null = null;
 
   constructor(options: UndoRedoManagerOptions = {}) {
     this.commandStack = new CommandStack({
@@ -254,6 +256,7 @@ export class UndoRedoManager {
   ): void {
     if (this.enableCommandGrouping) {
       // Group rapid cell edits into a batch
+      this.pendingSetValue = setValue;
       const now = Date.now();
       if (
         now - this.lastCommandTime < this.groupingTimeWindow &&
@@ -348,14 +351,11 @@ export class UndoRedoManager {
    * Undo last command
    */
   undo(): boolean {
-    // Flush pending batch edits first
-    if (this.pendingBatchEdits.length > 0) {
-      // Don't create a command, just clear the batch
-      this.pendingBatchEdits = [];
-      if (this.batchEditTimer !== null) {
-        window.clearTimeout(this.batchEditTimer);
-        this.batchEditTimer = null;
-      }
+    // Commit any in-progress grouped batch into a command before undoing, so an
+    // edit made within the grouping window is actually reverted rather than
+    // silently dropped (the batch is only pending, not yet on the stack).
+    if (this.pendingBatchEdits.length > 0 && this.pendingSetValue) {
+      this.flushBatchEdits(this.pendingSetValue);
     }
 
     const success = this.commandStack.undo();

@@ -289,8 +289,27 @@ export function createFilterPlugin(options?: FilterPluginOptions): GridPlugin {
       store.action(
         'filter:init',
         (colCount: number, dataAccessor?: DataAccessor | null) => {
+          // setData() re-inits the manager to rebind it to the new data accessor.
+          // That must not silently drop the user's active filters — a filter should
+          // keep applying across a data update. Preserve the current filter model
+          // and restore it onto the fresh manager. Field-state filters (the
+          // canonical structured form) are restored as-is; otherwise the standard
+          // per-column conditions are re-applied.
+          const preservedColumns = mgr.getFilterState();
+          const preservedField = mgr.hasExportManager() ? mgr.getFieldFilterState() : null;
           mgr?.destroy();
           mgr = createManager(colCount, dataAccessor);
+          if (preservedField) {
+            mgr.setFieldFilter(preservedField);
+          } else {
+            for (const model of preservedColumns) {
+              mgr.setColumnFilter(
+                model.column,
+                model.conditions as FilterCondition[],
+                model.logic ?? 'AND'
+              );
+            }
+          }
           clearQuickFilterCache();
           applyFilter();
         },

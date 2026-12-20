@@ -32,6 +32,12 @@ export type FilterOperator =
 export interface FilterCondition {
   operator: FilterOperator;
   value?: any;
+  /**
+   * Match text operators (`equals`, `notEquals`, `contains`, `notContains`,
+   * `startsWith`, `endsWith`) with exact case. Defaults to `false` — text
+   * comparisons ignore case. Non-string values (numbers, dates) are unaffected.
+   */
+  caseSensitive?: boolean;
 }
 
 /**

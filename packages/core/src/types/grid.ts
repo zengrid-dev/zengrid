@@ -6,8 +6,11 @@ import type { RendererCacheConfig } from '../rendering/cache';
 import type { RowSpanProvider } from '../rendering/row-span/row-span';
 import type { RowPinProvider } from '../rendering/row-pin/row-pin';
 import type { RowStyleProvider } from '../rendering/row-style/row-style';
+import type { CellStyleProvider } from '../rendering/cell-style/cell-style';
 import type { ColumnPinProvider } from '../rendering/col-pin/col-pin';
 import type { ColumnGroupProvider } from '../rendering/col-group/col-group';
+import type { FullWidthRowProvider } from '../rendering/full-width/full-width';
+import type { FilterPopupCustomization } from '../plugins/filter-ui/filter-ui-types';
 import type { OperationMode } from '@zengrid/shared';
 import type { CellRef, CellRange } from './cell';
 import type { ColumnDef, SortIcons } from './column';
@@ -17,6 +20,28 @@ import type { DataLoadRequest, DataLoadResponse } from './data';
 import type { PaginationConfig } from './pagination';
 import type { LoadingConfig } from './loading';
 import type { ZenGridTheme, PartialTheme } from '../theming/theme.interface';
+
+/**
+ * Undo / redo history configuration (see `GridOptions.undoRedo`).
+ */
+export interface UndoRedoOptions {
+  /**
+   * Maximum number of steps kept in history; older steps are dropped.
+   * @default 100
+   */
+  maxHistorySize?: number;
+  /**
+   * Merge edits made in quick succession into a single undo step.
+   * @default true
+   */
+  enableCommandGrouping?: boolean;
+  /**
+   * Time window (ms) within which consecutive edits are grouped when
+   * {@link enableCommandGrouping} is on.
+   * @default 1000
+   */
+  groupingTimeWindow?: number;
+}
 
 /**
  * Grid options
@@ -54,6 +79,23 @@ export interface GridOptions {
   rowStyleProvider?: RowStyleProvider;
 
   /**
+   * Grid-wide per-cell class/style provider, applied to the single cell (not the
+   * whole row). Core ships none — grid-wide cell styling is off unless a provider
+   * is supplied. Use `@zengrid/enterprise`'s `cellStyling()` for value-driven
+   * conditional formatting across all columns. Per-column `cellClass`/`cellStyle`
+   * (a community feature on `ColumnDef`) is resolved directly and needs no provider.
+   */
+  cellStyleProvider?: CellStyleProvider;
+
+  /**
+   * Fine-grained customization of the per-column filter popup — scoped
+   * `--zg-filter-*` token overrides, per-part class/style additions, and per-part
+   * DOM slot overrides. Core applies it declaratively; enterprise `filterTheme()`
+   * is the ergonomic runtime path (it drives `grid.filterUI.setCustomization`).
+   */
+  filterPopup?: FilterPopupCustomization;
+
+  /**
    * Frozen-column layout provider. Drives which columns stay fixed against the
    * left/right edge while the rest scroll horizontally. Core ships none —
    * column pinning is off unless a provider is supplied. Use
@@ -68,6 +110,15 @@ export interface GridOptions {
    * provider is supplied. Use `@zengrid/enterprise`'s `columnGroups()`.
    */
   colGroupProvider?: ColumnGroupProvider;
+
+  /**
+   * Full-width row provider. Drives which rows are drawn as a single cell that
+   * spans the whole content width (all columns) instead of the per-column cells —
+   * for group headers, detail panels, or embedded content. Core ships none —
+   * full-width rows are off unless a provider is supplied. Use
+   * `@zengrid/enterprise`'s `fullWidthRows()`.
+   */
+  fullWidthProvider?: FullWidthRowProvider;
 
   /** Header row height in pixels. Defaults to 40. */
   headerHeight?: number;
@@ -114,6 +165,14 @@ export interface GridOptions {
    * Cell editing behavior configuration
    */
   editing?: EditingConfig;
+
+  /**
+   * Undo / redo history configuration. The undo/redo plugin is always installed
+   * and records committed cell edits; this tunes how much history it keeps and
+   * whether rapid edits are grouped into a single undo step. Reach the history at
+   * runtime through `grid.undoRedo`.
+   */
+  undoRedo?: UndoRedoOptions;
 
   enableSelection?: boolean;
   enableMultiSelection?: boolean;
@@ -322,10 +381,55 @@ export type InvalidEditMode = 'block' | 'revert' | 'commit';
  */
 export interface EditingConfig {
   /**
+   * How edits are staged.
+   * - `'cell'` (default): editing one cell at a time — double-click / Enter opens
+   *   a single editor that commits on Enter, Tab, or blur.
+   * - `'fullRow'`: **full-row editing** — starting an edit on any cell opens
+   *   editors across **every editable cell in that row** at once. Enter (or the
+   *   programmatic `grid.editing.commitEdit`) commits the whole row together,
+   *   Escape cancels it, and Tab moves between the row's editors. Emits
+   *   `edit:rowStart` / `edit:rowCommit` / `edit:rowCancel` and is driven by
+   *   `grid.editing.startRowEdit` / `stopRowEdit` / `isEditingRow`.
+   * @default 'cell'
+   */
+  editType?: 'cell' | 'fullRow';
+
+  /**
    * What to do when an edit commit fails the editor's validation.
    * @default 'block'
    */
   invalidEditMode?: InvalidEditMode;
+
+  /**
+   * Start an edit on a single click, instead of requiring a double-click.
+   * Enter and the programmatic API still work as usual.
+   * @default false
+   */
+  singleClick?: boolean;
+
+  /**
+   * Pressing Enter on the active (selected) cell opens its editor.
+   * Set `false` to reserve Enter for navigation and start edits only via
+   * double-click, single-click, typing, or the API.
+   * @default true
+   */
+  enterStartsEditing?: boolean;
+
+  /**
+   * Typing a printable character on the active cell starts an edit and seeds
+   * the editor with that character (spreadsheet-style type-to-replace).
+   * @default false
+   */
+  typeToEdit?: boolean;
+
+  /**
+   * Commit the open editor when focus leaves the grid — i.e. clicking another
+   * cell or anywhere outside the editor saves the value (spreadsheet-style).
+   * Set `false` to keep the editor open until the user presses Enter, Tab, or
+   * Escape.
+   * @default true
+   */
+  stopEditingWhenCellsLoseFocus?: boolean;
 }
 
 /**

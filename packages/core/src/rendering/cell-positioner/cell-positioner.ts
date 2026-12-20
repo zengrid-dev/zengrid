@@ -11,6 +11,9 @@ import type { StateSubscriber } from '@zengrid/shared';
 import type { ColumnDef } from '../../types/column';
 import type { ColumnSpanInfo } from '../row-span/row-span';
 import type { RowStyleResult } from '../row-style/row-style';
+import type { FullWidthRowResult } from '../full-width/full-width';
+import type { CellStyleParams } from '../cell-style/cell-style';
+import { toCellClasses, toCellStyle } from '../cell-style/cell-style';
 import type { ResolvedColumnPin } from '../col-pin/col-pin';
 import { resolveColumnPin } from '../col-pin/col-pin';
 import { IS_DEV } from '../../reactive/debug';
@@ -69,7 +72,9 @@ export class CellPositioner implements ICellPositioner {
   private rowHeightManager: CellPositionerOptions['rowHeightManager'];
   private spanProvider: CellPositionerOptions['spanProvider'];
   private rowStyleProvider: CellPositionerOptions['rowStyleProvider'];
+  private cellStyleProvider: CellPositionerOptions['cellStyleProvider'];
   private colPinProvider: CellPositionerOptions['colPinProvider'];
+  private fullWidthProvider: CellPositionerOptions['fullWidthProvider'];
   private getPinColumns: CellPositionerOptions['getPinColumns'];
   // The scrolling cells container and the frozen-column sticky bands. Pinned
   // cells are re-parented from the cells container into a band (and back when
@@ -90,11 +95,20 @@ export class CellPositioner implements ICellPositioner {
   // cell can be stripped of a prior row's styling before the new row's is applied.
   private appliedRowStyle: WeakMap<HTMLElement, { classes: string[]; props: string[] }> =
     new WeakMap();
+  // The per-cell classes/props last applied to each pooled element (from the
+  // column-level `cellClass`/`cellStyle` and the grid-wide provider), so a
+  // recycled cell is stripped of a prior cell's styling before the new one's.
+  private appliedCellStyle: WeakMap<HTMLElement, { classes: string[]; props: string[] }> =
+    new WeakMap();
   // Row-span layout for the current render pass, keyed by column index. Only
   // columns whose ColumnDef supplies a `rowSpan` resolver appear here, and only
   // when they produce at least one anchor in the visible window. Recomputed each
   // pass because spans are window-local (their heights depend on the top row).
   private spanInfo: Map<number, ColumnSpanInfo> = new Map();
+  // Full-width rows for the current render pass, keyed by row index. A row here
+  // is drawn as one cell spanning the whole content width; its per-column cells
+  // are skipped. Recomputed each pass (which rows qualify may depend on state).
+  private fullWidthRows: Map<number, FullWidthRowResult> = new Map();
   private renderedCells: Map<string, string> = new Map(); // key -> renderer name
   // The renderer instance actually applied to each pooled element. Keyed by the
   // element (not the cell key) so destroy() dispatches to the correct renderer
@@ -127,7 +141,9 @@ export class CellPositioner implements ICellPositioner {
     this.rowHeightManager = options.rowHeightManager;
     this.spanProvider = options.spanProvider;
     this.rowStyleProvider = options.rowStyleProvider;
+    this.cellStyleProvider = options.cellStyleProvider;
     this.colPinProvider = options.colPinProvider;
+    this.fullWidthProvider = options.fullWidthProvider;
     this.getPinColumns = options.getPinColumns;
     this.cellsContainer = options.cellsContainer ?? null;
     this.pinLeftBand = options.pinLeftBand ?? null;
@@ -228,6 +244,7 @@ export class CellPositioner implements ICellPositioner {
       const side = pin.sideOf(col);
       if (!side) continue;
       for (let row = startRow; row < endRow; row++) {
+        if (this.fullWidthRows.size > 0 && this.fullWidthRows.has(row)) continue;
         if (this.spanInfo.size > 0 && this.isCovered(row, col)) continue;
         const key = this.getCellKey(row, col);
         activeKeys.add(key);
@@ -250,11 +267,14 @@ export class CellPositioner implements ICellPositioner {
   private renderCellsInRange(range: VisibleRange): void {
     this.computeSpans(range);
     this.computeColPin();
+    this.computeFullWidth(range);
     this.rowStyleCache.clear();
     const activeKeys = new Set<string>();
 
     // PHASE 1: Render all visible cells
     for (let row = range.startRow; row < range.endRow; row++) {
+      // Full-width rows are drawn as one spanning cell (below), not per-column.
+      if (this.fullWidthRows.size > 0 && this.fullWidthRows.has(row)) continue;
       for (let col = range.startCol; col < range.endCol; col++) {
         // Covered rows sit under an anchor above them: skip so the pool releases
         // them and no cell is drawn over the tall anchor.
@@ -280,6 +300,10 @@ export class CellPositioner implements ICellPositioner {
     // Pinned columns: repositioned sticky each pass, re-rendered only for
     // newly-visible rows (see renderPinnedColumns).
     this.renderPinnedColumns(range.startRow, range.endRow, activeKeys, false);
+
+    // Full-width rows: one spanning cell each, re-rendered only for newly-visible
+    // rows (their width follows a resize via refresh's forceRender).
+    this.renderFullWidthRows(range.startRow, range.endRow, activeKeys, false);
 
     // Release cells no longer visible
     this.pool.releaseExcept(activeKeys);
@@ -328,10 +352,12 @@ export class CellPositioner implements ICellPositioner {
     const clamped = { startRow, endRow, startCol, endCol };
     this.computeSpans(clamped);
     this.computeColPin();
+    this.computeFullWidth(clamped);
     this.rowStyleCache.clear();
 
     const activeKeys = new Set<string>();
     for (let row = startRow; row < endRow; row++) {
+      if (this.fullWidthRows.size > 0 && this.fullWidthRows.has(row)) continue;
       for (let col = startCol; col < endCol; col++) {
         if (this.spanInfo.size > 0 && this.isCovered(row, col)) continue;
         if (this.colPin && this.colPin.sideOf(col)) continue;
@@ -342,6 +368,7 @@ export class CellPositioner implements ICellPositioner {
     }
 
     this.renderPinnedColumns(startRow, endRow, activeKeys, true);
+    this.renderFullWidthRows(startRow, endRow, activeKeys, true);
 
     this.pool.releaseExcept(activeKeys);
     for (const key of this.renderedCells.keys()) {
@@ -563,6 +590,7 @@ export class CellPositioner implements ICellPositioner {
         this.applyOverflowClass(element, column);
         this.applyAlignClass(element, column);
         this.applyRowStyle(element, row);
+        this.applyCellStyle(element, row, col, value, column, rowData);
 
         // CRITICAL: Measure row height even for cached content
         // Cached content still needs height measurement for auto-height columns
@@ -642,6 +670,7 @@ export class CellPositioner implements ICellPositioner {
     this.applyOverflowClass(element, column);
     this.applyAlignClass(element, column);
     this.applyRowStyle(element, row);
+    this.applyCellStyle(element, row, col, value, column, rowData);
 
     // Measure row height if needed (after rendering is complete)
     this.measureRowIfNeeded(row, col, element);
@@ -844,6 +873,87 @@ export class CellPositioner implements ICellPositioner {
   }
 
   /**
+   * Apply per-cell classes/inline-styles onto a single cell — from the column's
+   * declarative `cellClass`/`cellStyle` (a community primitive) and the grid-wide
+   * `cellStyleProvider` (enterprise conditional formatting) combined. Applied
+   * after the row-level styling so cell styling wins on conflicting keys. The
+   * classes/props stamped on a pooled element are tracked so a recycled cell is
+   * stripped of the previous cell's styling before the new one's is set.
+   */
+  private applyCellStyle(
+    element: HTMLElement,
+    row: number,
+    col: number,
+    value: unknown,
+    column: ColumnDef | undefined,
+    rowData: unknown
+  ): void {
+    // Strip styling this pooled element carried from a prior cell.
+    const prev = this.appliedCellStyle.get(element);
+    if (prev) {
+      if (prev.classes.length > 0) element.classList.remove(...prev.classes);
+      for (const prop of prev.props) element.style.removeProperty(prop);
+      this.appliedCellStyle.delete(element);
+    }
+
+    if (!column?.cellClass && !column?.cellStyle && !this.cellStyleProvider) {
+      return;
+    }
+
+    const classes = new Set<string>();
+    const style: Record<string, string> = {};
+
+    // Column-level declarative primitive (community).
+    if (column?.cellClass || column?.cellStyle) {
+      const params: CellStyleParams = {
+        row,
+        col,
+        field: column.field,
+        value,
+        data: rowData,
+      };
+      if (column.cellClass) {
+        const raw =
+          typeof column.cellClass === 'function' ? column.cellClass(params) : column.cellClass;
+        for (const cls of toCellClasses(raw)) classes.add(cls);
+      }
+      if (column.cellStyle) {
+        const raw =
+          typeof column.cellStyle === 'function' ? column.cellStyle(params) : column.cellStyle;
+        Object.assign(style, toCellStyle(raw));
+      }
+    }
+
+    // Grid-wide provider (enterprise). Applied last so it wins on conflicts.
+    if (this.cellStyleProvider) {
+      const result = this.cellStyleProvider.getCellStyle(row, col, {
+        getRowData: (r) => this.getRowData?.(r),
+        getValue: (r, c) => this.getData(r, c),
+        getField: (c) => this.getColumn?.(c)?.field,
+        rowCount: this.scroller.rowCount,
+        colCount: this.scroller.colCount,
+      });
+      if (result) {
+        for (const cls of result.classes ?? []) classes.add(cls);
+        if (result.style) Object.assign(style, result.style);
+      }
+    }
+
+    const classList = [...classes];
+    if (classList.length > 0) element.classList.add(...classList);
+
+    const props: string[] = [];
+    for (const [prop, val] of Object.entries(style)) {
+      element.style.setProperty(prop, val);
+      props.push(prop);
+    }
+
+    if (classList.length > 0 || props.length > 0) {
+      this.appliedCellStyle.set(element, { classes: classList, props });
+    }
+  }
+
+  /**
    * Snapshot the inline style properties currently set on the cell element.
    * Used to diff against the post-render state so renderer-applied styles can
    * be cached and restored on cache hits.
@@ -911,5 +1021,133 @@ export class CellPositioner implements ICellPositioner {
   /** How many rows the cell at (row, col) spans (1 = no span). */
   private spanAt(row: number, col: number): number {
     return this.spanInfo.get(col)?.anchorSpan.get(row) ?? 1;
+  }
+
+  private getFullWidthKey(row: number): string {
+    return `${row}-fw`;
+  }
+
+  /**
+   * Recompute which visible rows render full-width from the injected provider. No
+   * provider (the default build) means none, so the common path pays nothing.
+   * Cleared and rebuilt each pass since which rows qualify may depend on state.
+   */
+  private computeFullWidth(range: VisibleRange): void {
+    this.fullWidthRows.clear();
+    if (!this.fullWidthProvider) return;
+    const ctx = {
+      getRowData: (r: number) => this.getRowData?.(r),
+      rowCount: this.scroller.rowCount,
+    };
+    for (let row = range.startRow; row < range.endRow; row++) {
+      const result = this.fullWidthProvider.getFullWidthRow(row, ctx);
+      if (result) this.fullWidthRows.set(row, result);
+    }
+  }
+
+  /**
+   * Draw the full-width rows in the range as one spanning cell each. Rendered only
+   * when forced (resize/refresh) or for a row that just scrolled into view — the
+   * cell rides the canvas so ordinary scrolling needs no per-frame work.
+   */
+  private renderFullWidthRows(
+    startRow: number,
+    endRow: number,
+    activeKeys: Set<string>,
+    forceRender: boolean
+  ): void {
+    if (this.fullWidthRows.size === 0) return;
+    for (let row = startRow; row < endRow; row++) {
+      const result = this.fullWidthRows.get(row);
+      if (!result) continue;
+      const key = this.getFullWidthKey(row);
+      activeKeys.add(key);
+      if (forceRender || !this.renderedCells.has(key)) {
+        this.renderFullWidthCell(row, key, result);
+      }
+    }
+  }
+
+  /**
+   * Render a single full-width cell for `row`: one element spanning the whole
+   * content width (all columns), drawn in the scrolling cells container with the
+   * provider's renderer/classes/style. No column-level, row-style or cell-style
+   * hooks apply — a full-width row is a distinct band, styled by its provider.
+   */
+  private renderFullWidthCell(row: number, key: string, result: FullWidthRowResult): void {
+    const colCount = this.scroller.colCount;
+    if (colCount <= 0) return;
+
+    const element = this.pool.acquire(key);
+    if (!element.classList.contains('zg-cell')) element.classList.add('zg-cell');
+    element.classList.add('zg-cell-full-width');
+
+    // Span the whole content width: from the first column's left edge (0) to the
+    // last column's right edge. Height/top come from the row itself.
+    const first = this.scroller.getCellPosition(row, 0);
+    const last = this.scroller.getCellPosition(row, colCount - 1);
+    const contentWidth = last.x + last.width;
+
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const left = 0;
+    const top = Math.round(first.y * dpr) / dpr;
+    const width = Math.round(contentWidth * dpr) / dpr - left;
+    const height = Math.round((first.y + first.height) * dpr) / dpr - top;
+
+    element.style.cssText = `position: absolute; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px;`;
+    element.setAttribute('data-row', row.toString());
+    element.setAttribute('data-full-width', 'true');
+    element.removeAttribute('data-col');
+
+    // A recycled full-width element may have come from the pin band; return it to
+    // the scrolling cells container and drop any pinned-column markers.
+    if (element.classList.contains('zg-cell-pinned-col')) {
+      element.classList.remove(
+        'zg-cell-pinned-col',
+        'zg-cell-pinned-col-left',
+        'zg-cell-pinned-col-right'
+      );
+    }
+    if (this.cellsContainer && element.parentNode !== this.cellsContainer) {
+      this.cellsContainer.appendChild(element);
+    }
+
+    // Resolve the renderer: instance, registry name, or the default text renderer.
+    let renderer: CellRenderer;
+    if (result.renderer && typeof result.renderer === 'object' && 'render' in result.renderer) {
+      renderer = result.renderer;
+    } else {
+      renderer = this.registry.get((result.renderer as string) ?? 'text');
+    }
+
+    const rowData = this.getRowData?.(row);
+    const params: RenderParams = {
+      cell: { row, col: 0 },
+      position: first,
+      value: result.value !== undefined ? result.value : rowData,
+      column: undefined,
+      rowData,
+      isSelected: false,
+      isActive: false,
+      isEditing: false,
+    };
+
+    // Switching renderer on a recycled element: destroy the previous one first.
+    const prevRenderer = this.appliedRenderer.get(element);
+    if (prevRenderer && prevRenderer !== renderer) {
+      prevRenderer.destroy(element);
+    }
+    renderer.render(element, params);
+    this.appliedRenderer.set(element, renderer);
+    this.renderedCells.set(key, 'full-width');
+
+    if (result.classes && result.classes.length > 0) {
+      element.classList.add(...result.classes);
+    }
+    if (result.style) {
+      for (const [prop, val] of Object.entries(result.style)) {
+        element.style.setProperty(prop, val);
+      }
+    }
   }
 }

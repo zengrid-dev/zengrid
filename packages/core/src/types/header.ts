@@ -83,7 +83,7 @@ export interface FilterIndicatorConfig {
   /** Custom filter icon */
   icon?: string;
   /** Filter dropdown component type */
-  dropdownType?: 'text' | 'select' | 'date' | 'number' | 'custom';
+  dropdownType?: 'text' | 'select' | 'date' | 'number' | 'bigint' | 'custom';
   /** Custom dropdown renderer name (when dropdownType is 'custom') */
   customDropdown?: string;
 }

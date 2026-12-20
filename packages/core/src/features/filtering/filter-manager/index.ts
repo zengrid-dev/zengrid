@@ -169,6 +169,10 @@ export class FilterManager {
     return this.exporter.getFieldFilterState();
   }
 
+  hasExportManager(): boolean {
+    return this.exporter.hasExportManager();
+  }
+
   getFilterExport(): FilterExportResult | null {
     return this.exporter.getFilterExport();
   }

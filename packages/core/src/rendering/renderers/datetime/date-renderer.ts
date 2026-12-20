@@ -33,6 +33,12 @@ export class DateRenderer implements CellRenderer {
     };
   }
 
+  /** The active display format (e.g. `'DD MMM YYYY'`), for consumers that need
+   * to render the same date outside a cell — such as filter chips. */
+  get format(): string {
+    return this.options.format;
+  }
+
   render(element: HTMLElement, params: RenderParams): void {
     this.destroy(element);
     element.classList.add('zg-cell-date-display');

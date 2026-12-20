@@ -7,6 +7,7 @@ import type { RowHeightManager } from '../../features/row-height/row-height-mana
 import type { RowSpanProvider } from '../row-span/row-span';
 import type { RowStyleProvider } from '../row-style/row-style';
 import type { ColumnPinProvider, ColumnPinInfo } from '../col-pin/col-pin';
+import type { FullWidthRowProvider } from '../full-width/full-width';
 
 /**
  * Options for creating a CellPositioner
@@ -91,6 +92,13 @@ export interface CellPositionerOptions {
    * `@zengrid/enterprise` supplies one via `columnPinning()`.
    */
   colPinProvider?: ColumnPinProvider;
+
+  /**
+   * Full-width row provider (optional). When set, a row it claims is drawn as a
+   * single cell spanning the whole content width instead of the per-column cells.
+   * Core ships none; `@zengrid/enterprise` supplies one via `fullWidthRows()`.
+   */
+  fullWidthProvider?: FullWidthRowProvider;
 
   /**
    * Returns the visible columns in display order (index/width/def), used to

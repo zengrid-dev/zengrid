@@ -81,6 +81,59 @@ describe('TextEditor', () => {
     });
   });
 
+  describe('declarative editorOptions (params.options)', () => {
+    it('should apply options supplied via params.options', () => {
+      const editor = new TextEditor();
+      editor.init(container, '', {
+        ...params,
+        options: { placeholder: 'Type here…', maxLength: 20, className: 'from-opts' },
+      } as EditorParams);
+
+      const input = container.querySelector('input');
+      expect(input?.placeholder).toBe('Type here…');
+      expect(input?.maxLength).toBe(20);
+      expect(input?.className).toBe('from-opts');
+    });
+
+    it('should let params.options override constructor options', () => {
+      const editor = new TextEditor({ placeholder: 'ctor', type: 'text' });
+      editor.init(container, '', {
+        ...params,
+        options: { placeholder: 'opts', type: 'email' },
+      } as EditorParams);
+
+      const input = container.querySelector('input');
+      expect(input?.placeholder).toBe('opts');
+      expect(input?.type).toBe('email');
+    });
+
+    it('should ignore undefined keys in params.options', () => {
+      const editor = new TextEditor({ placeholder: 'kept' });
+      editor.init(container, '', {
+        ...params,
+        options: { placeholder: undefined, required: true },
+      } as EditorParams);
+
+      const input = container.querySelector('input');
+      expect(input?.placeholder).toBe('kept');
+      expect(input?.required).toBe(true);
+    });
+
+    it('should apply pattern and number min/max from params.options', () => {
+      const editor = new TextEditor();
+      editor.init(container, '', {
+        ...params,
+        options: { type: 'number', min: 5, max: 50, pattern: '\\d+' },
+      } as EditorParams);
+
+      const input = container.querySelector('input');
+      expect(input?.type).toBe('number');
+      expect(input?.min).toBe('5');
+      expect(input?.max).toBe('50');
+      expect(input?.pattern).toBe('\\d+');
+    });
+  });
+
   describe('init()', () => {
     it('should create input element', () => {
       editor.init(container, 'test value', params);
@@ -196,6 +249,28 @@ describe('TextEditor', () => {
 
       const input = container.querySelector('input');
       expect(document.activeElement).not.toBe(input);
+    });
+
+    it('should place the caret at the end when initialSelection is "end"', (done) => {
+      editor.init(container, 'H', { ...params, initialSelection: 'end' });
+
+      requestAnimationFrame(() => {
+        const input = container.querySelector('input') as HTMLInputElement;
+        expect(input.selectionStart).toBe(1);
+        expect(input.selectionEnd).toBe(1);
+        done();
+      });
+    });
+
+    it('should select the whole value by default (initialSelection "all")', (done) => {
+      const selectSpy = jest.spyOn(HTMLInputElement.prototype, 'select');
+      editor.init(container, 'Hello', params);
+
+      requestAnimationFrame(() => {
+        expect(selectSpy).toHaveBeenCalled();
+        selectSpy.mockRestore();
+        done();
+      });
     });
 
     it('should setup onChange listener', () => {
@@ -559,6 +634,25 @@ describe('TextEditor', () => {
       return new Promise<void>((resolve) => {
         setTimeout(() => {
           expect(onComplete).toHaveBeenCalledWith('modified', false);
+          resolve();
+        }, 150);
+      });
+    });
+
+    it('should not commit on blur when params.stopEditingOnBlur is false', () => {
+      const onComplete = jest.fn();
+      const params2 = { ...params, onComplete, stopEditingOnBlur: false };
+      const editor = new TextEditor({ stopOnBlur: true });
+
+      editor.init(container, 'initial', params2);
+
+      const input = container.querySelector('input') as HTMLInputElement;
+      input.value = 'modified';
+      input.dispatchEvent(new Event('blur'));
+
+      return new Promise<void>((resolve) => {
+        setTimeout(() => {
+          expect(onComplete).not.toHaveBeenCalled();
           resolve();
         }, 150);
       });

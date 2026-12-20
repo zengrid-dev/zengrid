@@ -17,9 +17,11 @@ export interface ClipboardPluginOptions {
 /**
  * ClipboardPlugin - Wires copy/cut/paste (Ctrl/Cmd+C/X/V) to the ClipboardManager.
  *
- * Operates in view coordinates: ranges come from `selection.ranges` (falling back to a
- * single-cell range at `state.activeCell`), and get/set map view row/col to data row/col
- * the same way the editing plugin does, so TSV/HTML round-trips with Excel and Sheets.
+ * Operates in view coordinates: `selection.ranges` is stored in source (data)
+ * row indices, so ranges are mapped back to view rows here (falling back to a
+ * single-cell range at `state.activeCell`), and get/set map view row/col to
+ * data row/col the same way the editing plugin does, so TSV/HTML round-trips
+ * with Excel and Sheets.
  */
 export function createClipboardPlugin(pluginOpts?: ClipboardPluginOptions): GridPlugin {
   return {
@@ -33,6 +35,13 @@ export function createClipboardPlugin(pluginOpts?: ClipboardPluginOptions): Grid
       const mapViewRowToDataRow = (viewRow: number): number => {
         const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
         return viewIndices?.[viewRow] ?? viewRow;
+      };
+
+      const mapDataRowToViewRow = (dataRow: number): number => {
+        const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
+        if (!viewIndices) return dataRow;
+        const viewRow = viewIndices.indexOf(dataRow);
+        return viewRow >= 0 ? viewRow : dataRow;
       };
 
       const mapViewColToDataCol = (viewCol: number): number => {
@@ -78,7 +87,30 @@ export function createClipboardPlugin(pluginOpts?: ClipboardPluginOptions): Grid
 
       function currentRanges(): CellRange[] {
         const ranges = store.get('selection.ranges') as CellRange[] | undefined;
-        if (ranges && ranges.length > 0) return ranges;
+        if (ranges && ranges.length > 0) {
+          const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
+          if (!viewIndices) return ranges;
+          // Ranges are stored in source (data) row indices; the manager works in
+          // view coordinates. A sorted/filtered view can scatter a contiguous
+          // data range, so expand each range into the view rows its data rows
+          // currently occupy. Rows not in the view are skipped.
+          const dataToView = new Map<number, number>();
+          viewIndices.forEach((dataRow, viewRow) => dataToView.set(dataRow, viewRow));
+          const viewRanges: CellRange[] = [];
+          for (const r of ranges) {
+            for (let dataRow = r.startRow; dataRow <= r.endRow; dataRow++) {
+              const viewRow = dataToView.get(dataRow);
+              if (viewRow === undefined) continue;
+              viewRanges.push({
+                startRow: viewRow,
+                startCol: r.startCol,
+                endRow: viewRow,
+                endCol: r.endCol,
+              });
+            }
+          }
+          return viewRanges;
+        }
         const active = pluginOpts?.state?.activeCell;
         if (active) {
           return [{ startRow: active.row, startCol: active.col, endRow: active.row, endCol: active.col }];
@@ -91,7 +123,7 @@ export function createClipboardPlugin(pluginOpts?: ClipboardPluginOptions): Grid
         if (active) return active;
         const ranges = store.get('selection.ranges') as CellRange[] | undefined;
         if (ranges && ranges.length > 0) {
-          return { row: ranges[0].startRow, col: ranges[0].startCol };
+          return { row: mapDataRowToViewRow(ranges[0].startRow), col: ranges[0].startCol };
         }
         return null;
       }

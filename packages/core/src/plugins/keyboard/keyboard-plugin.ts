@@ -1,6 +1,8 @@
 import type { GridPlugin, PluginDisposable } from '../../reactive/types';
 import type { CellRef, GridOptions, GridState } from '../../types';
 import { NAV_KEYS, isEditableTarget, nextCell } from './keyboard-nav-utils';
+import { resolveAnchorViewRow, viewSpanToDataRuns } from '../selection/view-span';
+import type { ViewAnchor } from '../selection/view-span';
 
 export interface KeyboardPluginOptions {
   options?: GridOptions;
@@ -79,19 +81,39 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
         }
       }
 
-      let anchor: CellRef | null = null;
+      let anchor: ViewAnchor | null = null;
+
+      function toDataRow(viewRow: number): number {
+        const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
+        return viewIndices?.[viewRow] ?? viewRow;
+      }
 
       function setActive(cell: CellRef, extend: boolean): void {
         const state = pluginOpts?.state;
         if (state) state.activeCell = cell;
 
-        if (extend && anchor && store.hasAction('selection:selectRange')) {
-          store.exec('selection:selectRange', anchor.row, anchor.col, cell.row, cell.col);
+        // Selection ranges are stored in source (data) row indices so they
+        // survive sort/filter. `state.activeCell` and `selection.active` stay
+        // in view coordinates for rendering/editing.
+        const dataRow = toDataRow(cell.row);
+
+        if (extend && anchor && store.hasAction('selection:selectDataRuns')) {
+          // The shift-span is the set of VIEW rows between the anchor and the
+          // cursor; map it to contiguous source runs. A single source interval
+          // between the endpoints would select the wrong rows on a
+          // sorted/filtered view.
+          const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
+          const fromViewRow = resolveAnchorViewRow(viewIndices, anchor);
+          const runs = viewSpanToDataRuns(viewIndices, fromViewRow, cell.row);
+          store.exec('selection:selectDataRuns', runs, anchor.col, cell.col);
+        } else if (extend && anchor && store.hasAction('selection:selectRange')) {
+          store.exec('selection:selectRange', anchor.dataRow, anchor.col, dataRow, cell.col);
         } else if (store.hasAction('selection:selectCell')) {
-          store.exec('selection:selectCell', cell.row, cell.col);
-          anchor = cell;
+          store.exec('selection:selectCell', dataRow, cell.col);
+          store.exec('selection:setActive', cell);
+          anchor = { viewRow: cell.row, dataRow, col: cell.col };
         } else {
-          anchor = cell;
+          anchor = { viewRow: cell.row, dataRow, col: cell.col };
         }
 
         // selection:* already refreshes classes via lifecycle; refresh directly when

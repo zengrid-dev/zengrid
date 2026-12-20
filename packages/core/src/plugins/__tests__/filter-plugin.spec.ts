@@ -76,6 +76,44 @@ describe('FilterPlugin', () => {
     expect(filtered).toEqual([2, 3, 4]);
   });
 
+  it('preserves an active filter across a data replacement (filter:init)', () => {
+    host.use(createCorePlugin({ initialData: [[10], [20], [30], [40], [50]] }));
+    host.use(createFilterPlugin({ colCount: 1 }));
+
+    store.exec('filter:setColumn', 0, [{ operator: 'greaterThan', value: 25 }]);
+    expect(store.get('pipeline.filter')).toEqual([2, 3, 4]);
+
+    // setData re-inits the manager against the new rows — the filter must survive
+    // and re-run, not be dropped.
+    store.exec('core:setData', [[5], [30], [10], [90], [35], [1]]);
+    store.exec('filter:init', 1);
+    expect(store.get('filter.state')).toEqual([
+      { column: 0, conditions: [{ operator: 'greaterThan', value: 25 }], logic: 'AND' },
+    ]);
+    expect(store.get('pipeline.filter')).toEqual([1, 3, 4]);
+  });
+
+  it('does not warn about a missing export manager during plain setData()', () => {
+    host.use(createCorePlugin({ initialData: [[10], [20], [30], [40], [50]] }));
+    host.use(createFilterPlugin({ colCount: 1 }));
+
+    store.exec('filter:setColumn', 0, [{ operator: 'greaterThan', value: 25 }]);
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      store.exec('core:setData', [[5], [30], [10], [90], [35], [1]]);
+      store.exec('filter:init', 1);
+
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('Export manager not initialized')
+      );
+      // Filter preservation behavior is unchanged.
+      expect(store.get('pipeline.filter')).toEqual([1, 3, 4]);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('filter:clear resets pipeline.filter to undefined', () => {
     host.use(createCorePlugin({ initialData: [[10], [20], [30]] }));
     host.use(createFilterPlugin({ colCount: 1 }));

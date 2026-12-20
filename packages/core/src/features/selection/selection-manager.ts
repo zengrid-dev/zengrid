@@ -311,7 +311,7 @@ export class SelectionManager {
   }
 
   /**
-   * Get selected rows (for row selections only)
+   * Get selected rows (for row selections only), in ascending order
    */
   getSelectedRows(): number[] {
     const rows: number[] = [];
@@ -324,11 +324,11 @@ export class SelectionManager {
       }
     }
 
-    return rows;
+    return rows.sort((a, b) => a - b);
   }
 
   /**
-   * Get selected columns (for column selections only)
+   * Get selected columns (for column selections only), in ascending order
    */
   getSelectedColumns(): number[] {
     const cols: number[] = [];
@@ -341,7 +341,7 @@ export class SelectionManager {
       }
     }
 
-    return cols;
+    return cols.sort((a, b) => a - b);
   }
 
   /**

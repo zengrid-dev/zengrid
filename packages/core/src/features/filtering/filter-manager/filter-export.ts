@@ -35,6 +35,13 @@ export class FilterExporter {
   }
 
   /**
+   * Whether an export manager is available (field state / export formats).
+   */
+  hasExportManager(): boolean {
+    return this.exportManager !== null;
+  }
+
+  /**
    * Get current filter state in field-based format.
    */
   getFieldFilterState(): FieldFilterState | null {

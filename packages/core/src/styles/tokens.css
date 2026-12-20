@@ -83,4 +83,41 @@
   --zg-calendar-disabled-text: var(--zg-text-disabled);
   --zg-calendar-shadow: var(--zg-shadow-lg);
   --zg-calendar-radius: 8px;
+
+  /* Filter popup theming variables */
+  --zg-filter-bg: var(--zg-bg-primary);
+  --zg-filter-text: var(--zg-text-primary);
+  --zg-filter-muted: var(--zg-text-secondary);
+  --zg-filter-border: var(--zg-border-color);
+  --zg-filter-radius: 10px;
+  --zg-filter-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --zg-filter-accent: var(--zg-border-focus);
+  --zg-filter-accent-text: #ffffff;
+  --zg-filter-field-bg: var(--zg-bg-primary);
+  --zg-filter-condition-bg: var(--zg-bg-secondary);
+  --zg-filter-hover-bg: var(--zg-bg-hover);
+  --zg-filter-gap: 10px;
+}
+
+/**
+ * Re-derive the var()-based filter tokens on any themed element.
+ *
+ * ThemeManager writes the base palette (`--zg-bg-primary`, …) as inline vars on
+ * the grid container (and the body-portaled filter popup copies them). A `var()`
+ * token declared only on `:root` is substituted once against `:root`'s light base
+ * and inherits that frozen value everywhere — so `--zg-filter-bg` stays white even
+ * under a dark theme. Re-declaring the derived tokens on `[data-zg-theme]` (which
+ * ThemeManager stamps on the container, mirrored onto the popup) makes them
+ * re-resolve against that element's own base vars. Literal tokens (radius, shadow,
+ * gap, accent-text) inherit unchanged from `:root`.
+ */
+[data-zg-theme] {
+  --zg-filter-bg: var(--zg-bg-primary);
+  --zg-filter-text: var(--zg-text-primary);
+  --zg-filter-muted: var(--zg-text-secondary);
+  --zg-filter-border: var(--zg-border-color);
+  --zg-filter-accent: var(--zg-border-focus);
+  --zg-filter-field-bg: var(--zg-bg-primary);
+  --zg-filter-condition-bg: var(--zg-bg-secondary);
+  --zg-filter-hover-bg: var(--zg-bg-hover);
 }

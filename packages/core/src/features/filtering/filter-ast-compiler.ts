@@ -51,12 +51,14 @@ export class FilterAstCompiler {
   private readonly colCount: number;
   private readonly getValue: (row: number, col: number) => any;
   private readonly fieldToColumn: Map<string, number>;
+  private readonly columns: ColumnDef[];
   private readonly conditionCompiler = new FilterCompiler();
 
   constructor(options: FilterAstCompilerOptions) {
     this.colCount = options.colCount;
     this.getValue = options.getValue;
     this.fieldToColumn = new Map();
+    this.columns = options.columns ?? [];
 
     options.columns?.forEach((column, index) => {
       if (column.field) {
@@ -135,6 +137,13 @@ export class FilterAstCompiler {
     const condition = this.toFilterCondition(node, warnings);
     if (!condition) {
       return null;
+    }
+
+    // Case-sensitivity is a column-level filter option; fold it into the
+    // condition so the text operators match with the column's chosen casing.
+    const caseSensitive = this.columns[column]?.filterParams?.caseSensitive;
+    if (caseSensitive) {
+      condition.caseSensitive = true;
     }
 
     const predicate = this.conditionCompiler.compile(condition);

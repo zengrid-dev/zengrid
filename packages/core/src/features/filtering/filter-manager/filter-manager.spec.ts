@@ -35,6 +35,43 @@ function normalizeFieldState(state: FieldFilterState | null): FieldFilterState |
   };
 }
 
+describe('FilterManager text case sensitivity (column execution path)', () => {
+  function createCaseManager(caseSensitive?: boolean) {
+    const rows = [['APAC'], ['apac'], ['EU-West']];
+    return new FilterManager({
+      colCount: 1,
+      columns: [
+        {
+          field: 'region',
+          header: 'Region',
+          filterable: true,
+          filterParams: caseSensitive ? { caseSensitive: true } : undefined,
+        },
+      ],
+      getValue: (row, col) => rows[row]?.[col],
+    });
+  }
+
+  it('folds case by default — "apac" matches both APAC and apac', () => {
+    const manager = createCaseManager(false);
+    manager.setColumnFilter(0, [{ operator: 'contains', value: 'apac' }]);
+    expect(manager.getVisibleRows(3)).toEqual([0, 1]);
+    expect(manager.isUsingAstExecution()).toBe(false);
+  });
+
+  it('respects the column caseSensitive flag — "apac" matches only apac', () => {
+    const manager = createCaseManager(true);
+    manager.setColumnFilter(0, [{ operator: 'contains', value: 'apac' }]);
+    expect(manager.getVisibleRows(3)).toEqual([1]);
+  });
+
+  it('case-sensitive equals is exact', () => {
+    const manager = createCaseManager(true);
+    manager.setColumnFilter(0, [{ operator: 'equals', value: 'APAC' }]);
+    expect(manager.getVisibleRows(3)).toEqual([0]);
+  });
+});
+
 describe('FilterManager canonical AST state', () => {
   it('stores field-state input as canonical AST while deriving legacy FilterModel state', () => {
     const manager = createManager();

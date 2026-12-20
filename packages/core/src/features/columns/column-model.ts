@@ -57,8 +57,18 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
   // ============================================
 
   private initialize(definitions: ColumnDef[]): void {
+    const usedIds = new Set<string>();
     definitions.forEach((def, index) => {
-      const id = `col-${index}`;
+      let id = def.id ?? `col-${index}`;
+      if (usedIds.has(id)) {
+        // A user id that duplicates another column's id (user-supplied or
+        // auto-generated) would corrupt state lookups; fall back to a unique id.
+        let candidate = index;
+        do {
+          id = `col-${candidate++}`;
+        } while (usedIds.has(id));
+      }
+      usedIds.add(id);
       const width = def.width ?? DEFAULT_WIDTH;
       const constraints = this.extractConstraints(def);
       const actualWidth = this.applyConstraints(width, constraints);

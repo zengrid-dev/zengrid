@@ -23,6 +23,19 @@ export class CheckboxState {
       return this.options.allowIndeterminate ? null : false;
     }
 
+    // Exact-match the configured encoding first, so an arbitrary stored value
+    // (e.g. 'approved'/'rejected') opens the editor in the right state instead
+    // of falling through to the truthy-keyword defaults below.
+    if (value === this.options.checkedValue) {
+      return true;
+    }
+    if (value === this.options.uncheckedValue) {
+      return false;
+    }
+    if (this.options.allowIndeterminate && value === this.options.indeterminateValue) {
+      return null;
+    }
+
     if (typeof value === 'boolean') {
       return value;
     }
@@ -51,12 +64,15 @@ export class CheckboxState {
   }
 
   /**
-   * Get the current value from the checkbox element
+   * Get the raw checked state of the checkbox element.
+   *
+   * This is the un-encoded state used internally for validation, ARIA, and
+   * cancel-restore — always a boolean, or null when indeterminate is allowed.
    *
    * @param checkboxElement - The checkbox element
    * @returns Boolean or null (if indeterminate is allowed)
    */
-  getValue(checkboxElement: HTMLInputElement | null): boolean | null {
+  getCheckedState(checkboxElement: HTMLInputElement | null): boolean | null {
     if (!checkboxElement) {
       return null;
     }
@@ -66,6 +82,24 @@ export class CheckboxState {
     }
 
     return checkboxElement.checked;
+  }
+
+  /**
+   * Get the value to commit, mapped to the configured encoding.
+   *
+   * With the default encoding this returns `true`/`false`/`null`; with a custom
+   * `checkedValue`/`uncheckedValue`/`indeterminateValue` it returns those, so
+   * the stored data keeps its shape after an edit.
+   *
+   * @param checkboxElement - The checkbox element
+   * @returns The encoded value for the current checked state
+   */
+  getValue(checkboxElement: HTMLInputElement | null): unknown {
+    const state = this.getCheckedState(checkboxElement);
+    if (state === null) {
+      return this.options.indeterminateValue;
+    }
+    return state ? this.options.checkedValue : this.options.uncheckedValue;
   }
 
   /**

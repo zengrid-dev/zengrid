@@ -82,6 +82,24 @@ export interface GridEvents {
     value: any;
   };
 
+  // Full-row editing events (editType: 'fullRow') — the whole row's editable
+  // cells open, commit, or cancel together.
+  'edit:rowStart': {
+    row: number;
+    /** View-column indices whose editors opened for this row. */
+    cols: number[];
+  };
+
+  'edit:rowCommit': {
+    row: number;
+    /** Only the cells whose value actually changed. */
+    changes: Array<{ col: number; field?: string; oldValue: any; newValue: any }>;
+  };
+
+  'edit:rowCancel': {
+    row: number;
+  };
+
   // Scroll events
   scroll: {
     scrollTop: number;

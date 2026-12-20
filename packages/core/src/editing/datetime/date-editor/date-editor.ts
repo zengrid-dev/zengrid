@@ -12,6 +12,7 @@
 
 import type { CellEditor, EditorParams, ValidationResult } from '../../cell-editor.interface';
 import type { DateEditorOptions, ResolvedDateEditorOptions } from './types';
+import type { DatetimeTheme } from '../../../datetime-core';
 import {
   PopupManager,
   parseDate,
@@ -37,6 +38,7 @@ import {
  */
 export class DateEditor implements CellEditor<Date | null> {
   private options: ResolvedDateEditorOptions;
+  private ctorOptions: DateEditorOptions;
   private container: HTMLElement | null = null;
   private inputElement: HTMLInputElement | null = null;
   private calendarWrapper: HTMLDivElement | null = null;
@@ -48,15 +50,45 @@ export class DateEditor implements CellEditor<Date | null> {
   private isDestroyed: boolean = false;
   private cleanup: (() => void) | null = null;
   private popupManager: PopupManager;
+  /** Theme was auto-detected (no explicit caller theme) — re-resolve once the
+   *  editor container is attached to the grid (init runs before the append). */
+  private themeAutoDetected: boolean = false;
 
   constructor(options: DateEditorOptions = {}) {
+    this.ctorOptions = options;
     this.options = this.resolveOptions(options);
     this.popupManager = PopupManager.getInstance();
+    this.applyTheme();
+  }
 
-    // Apply theme
+  /** Sync the datetime ThemeManager to the resolved (non-auto) theme. */
+  private applyTheme(): void {
     if (this.options.theme !== 'auto') {
       ThemeManager.getInstance().setTheme(this.options.theme);
     }
+  }
+
+  /**
+   * Resolve the datetime theme from the grid container / page when the caller
+   * didn't set one. Walks up from the editor cell for a theme marker the grid's
+   * own theme manager stamps on its container (`data-theme`, `.zg-theme-dark`)
+   * or a host `[data-theme]`; falls back to 'auto' (system) when none is found.
+   */
+  private detectTheme(el: HTMLElement): DatetimeTheme {
+    let node: HTMLElement | null = el;
+    while (node) {
+      const attr = node.getAttribute('data-theme') ?? node.getAttribute('data-zg-datetime-theme');
+      if (attr === 'dark' || attr === 'light') return attr;
+      if (node.classList.contains('zg-theme-dark')) return 'dark';
+      if (node.classList.contains('zg-theme-light')) return 'light';
+      node = node.parentElement;
+    }
+    // Fallback to the page root (e.g. a host that themes off <html data-theme>)
+    // when the walk finds nothing — the editor container may still be detached.
+    const rootAttr = document.documentElement.getAttribute('data-theme');
+    if (rootAttr === 'dark' || rootAttr === 'light') return rootAttr;
+    if (document.documentElement.classList.contains('zg-theme-dark')) return 'dark';
+    return 'auto';
   }
 
   private resolveOptions(options: DateEditorOptions): ResolvedDateEditorOptions {
@@ -81,6 +113,38 @@ export class DateEditor implements CellEditor<Date | null> {
     this.isDestroyed = false;
     this.params = params;
     this.container = container;
+
+    // Merge declarative editorOptions (params.options) over the constructor
+    // options, so `editor: 'date'` + `editorOptions` configures the editor the
+    // same way the instance form (`new DateEditor({...})`) and the sibling
+    // built-in editors (number/select/checkbox/text) already do. Only defined
+    // keys override, preserving the constructor-resolved defaults otherwise, and
+    // the merged options are re-resolved (parses min/max, re-applies the theme).
+    const declarative = params.options as DateEditorOptions | undefined;
+    const merged: DateEditorOptions = { ...this.ctorOptions };
+    if (declarative) {
+      for (const key of Object.keys(declarative) as (keyof DateEditorOptions)[]) {
+        const value = declarative[key];
+        if (value !== undefined) {
+          (merged as Record<string, unknown>)[key] = value;
+        }
+      }
+    }
+
+    // When neither the constructor nor editorOptions set an explicit theme,
+    // follow the grid/page theme instead of the hardcoded 'light' default. The
+    // calendar popup mounts on document.body (outside the grid container), so it
+    // never inherits the grid container's [data-theme]; ThemeManager stamps the
+    // resolved theme's vars on :root, which does reach the body-level popup, and
+    // vanilla-calendar-pro's selectedTheme follows it too.
+    if (this.ctorOptions.theme === undefined && declarative?.theme === undefined) {
+      this.themeAutoDetected = true;
+      merged.theme = this.detectTheme(container);
+    }
+
+    this.options = this.resolveOptions(merged);
+    this.applyTheme();
+
     this.initialValue = parseDate(value);
     this.currentValue = this.initialValue;
 
@@ -187,12 +251,16 @@ export class DateEditor implements CellEditor<Date | null> {
       type: 'default',
       selectionDatesMode: 'single',
       enableJumpToSelectedDate: true,
-      // Follow the editor's theme (default 'light') instead of the library's
-      // 'system' default, which would render dark on a dark OS even when the
-      // grid is on a light theme. themeAttrDetect:false stops the library from
-      // auto-detecting a page attribute and overriding selectedTheme.
+      // Follow the editor's resolved theme instead of the library's 'system'
+      // default, which would render dark on a dark OS even when the grid is on a
+      // light theme. Point themeAttrDetect at ThemeManager's own namespaced
+      // attribute (stamped on <html> by applyTheme above) rather than the host's
+      // plain [data-theme]: the calendar then tracks exactly the theme we
+      // resolved from the grid, and re-applies on grid theme changes. (Passing
+      // `false` here is documented but throws in the pinned build, which calls
+      // .replace() on it unconditionally.)
       selectedTheme: this.options.theme === 'auto' ? 'system' : this.options.theme || 'light',
-      themeAttrDetect: false,
+      themeAttrDetect: 'html[data-zg-datetime-theme]',
       dateMin: minDate ? formatDateForCalendar(minDate) : '1900-01-01',
       dateMax: maxDate ? formatDateForCalendar(maxDate) : '2099-12-31',
       onClickDate: (self: any, event: any) => {
@@ -215,6 +283,19 @@ export class DateEditor implements CellEditor<Date | null> {
 
     try {
       const { Calendar } = await import('vanilla-calendar-pro');
+      // By now the editor manager has appended our container to the grid (init
+      // runs before that append). If the theme was auto-detected, re-resolve it
+      // from the now-attached container so the body-level popup matches the grid
+      // even when the page root carries no theme marker.
+      if (this.themeAutoDetected && this.container) {
+        const detected = this.detectTheme(this.container);
+        if (detected !== this.options.theme) {
+          this.options = { ...this.options, theme: detected };
+          this.applyTheme();
+        }
+        calendarOptions.selectedTheme =
+          this.options.theme === 'auto' ? 'system' : this.options.theme || 'light';
+      }
       this.calendar = new Calendar(this.calendarWrapper, calendarOptions);
       this.calendar.init();
     } catch (error) {

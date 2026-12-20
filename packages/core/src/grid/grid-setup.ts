@@ -218,7 +218,7 @@ export function installAllPlugins(ctx: SlimGridContext): void {
   pluginHost.use(createResizePlugin({ debounceMs: 150 }));
 
   // Phase 170: Undo/Redo
-  pluginHost.use(createUndoRedoPlugin());
+  pluginHost.use(createUndoRedoPlugin(options.undoRedo));
 
   // Phase 250: Lifecycle
   pluginHost.use(

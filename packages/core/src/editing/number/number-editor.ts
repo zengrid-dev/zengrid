@@ -35,6 +35,14 @@ export interface NumberEditorOptions {
    * Placeholder text
    */
   placeholder?: string;
+
+  /**
+   * Custom validation run after the built-in min/max/negative checks pass.
+   * Return `true` to accept, `false` to reject with a generic message, or a
+   * string to reject with that message. Mirrors the hook on `TextEditor` /
+   * `LargeTextEditor` so numeric columns can enforce bespoke rules.
+   */
+  validator?: (value: number) => boolean | string;
 }
 
 /**
@@ -92,17 +100,20 @@ export class NumberEditor implements CellEditor<number> {
       this.input.placeholder = this.options.placeholder;
     }
 
-    // Styling
+    // Styling. An explicit themed background is required so the original cell
+    // value does not bleed through the editor; colors follow the active theme.
     this.input.style.cssText = `
       width: 100%;
       height: 100%;
-      border: 2px solid #4caf50;
+      border: 2px solid var(--zg-border-editing, #4caf50);
       padding: 0 8px;
       font-family: inherit;
       font-size: inherit;
       outline: none;
       box-sizing: border-box;
       text-align: right;
+      background: var(--zg-bg-editing, #fff);
+      color: var(--zg-text-primary, #1e293b);
     `;
 
     // Event handlers
@@ -178,6 +189,17 @@ export class NumberEditor implements CellEditor<number> {
         valid: false,
         message: `Value must be at most ${this.options.max}`,
       };
+    }
+
+    // Custom validator (runs last, after the built-in checks pass)
+    if (this.options.validator) {
+      const result = this.options.validator(value);
+      if (result !== true) {
+        return {
+          valid: false,
+          message: typeof result === 'string' ? result : 'Invalid value',
+        };
+      }
     }
 
     return true;
