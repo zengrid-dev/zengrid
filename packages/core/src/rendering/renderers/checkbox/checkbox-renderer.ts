@@ -43,6 +43,12 @@ export interface CheckboxRendererOptions {
  * ```
  */
 export class CheckboxRenderer implements CellRenderer {
+  // A checkbox's checked/indeterminate state lives in DOM *properties* that are
+  // not serialized into innerHTML, so the positioner's HTML-string cache would
+  // restore every cached checkbox unchecked. Opt out of that cache: the pooled
+  // element is re-rendered/updated in place, preserving the checked state.
+  readonly cacheable = false;
+
   private options: Required<CheckboxRendererOptions>;
   private eventHandlers: Map<HTMLElement, EventListener>;
 
@@ -129,6 +135,15 @@ export class CheckboxRenderer implements CellRenderer {
     }
     if (checkbox.disabled !== this.options.disabled) {
       checkbox.disabled = this.options.disabled;
+    }
+
+    // A read-only (disabled) checkbox is presentational only: let pointer events
+    // fall through to the cell so a click selects it and a double-click starts
+    // editing. Otherwise the disabled input captures and swallows the gesture,
+    // and the cell never enters edit mode.
+    const passThrough = this.options.disabled ? 'none' : '';
+    if (checkbox.style.pointerEvents !== passThrough) {
+      checkbox.style.pointerEvents = passThrough;
     }
 
     // Update ARIA attributes

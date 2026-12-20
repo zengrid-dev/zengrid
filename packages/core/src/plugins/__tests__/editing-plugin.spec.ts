@@ -67,8 +67,19 @@ describe('EditingPlugin', () => {
     store.exec('editing:startEdit', cell);
 
     expect(store.get('editing.active')).toEqual(cell);
-    expect(mockMgr.startEdit).toHaveBeenCalledWith(cell);
+    expect(mockMgr.startEdit).toHaveBeenCalledWith(cell, undefined);
     expect(events.length).toBe(1);
+  });
+
+  it('editing:startEdit forwards a seed value to the manager (type-to-edit)', () => {
+    setupPlugins();
+
+    const mockMgr = { startEdit: jest.fn() };
+    store.exec('editing:bind', mockMgr);
+
+    store.exec('editing:startEdit', { row: 0, col: 0 }, 'H');
+
+    expect(mockMgr.startEdit).toHaveBeenCalledWith({ row: 0, col: 0 }, 'H');
   });
 
   it('editing:startEdit does nothing when already editing', () => {
@@ -138,6 +149,25 @@ describe('EditingPlugin', () => {
     expect(cancelEvents.length).toBe(1);
     expect(endEvents.length).toBe(1);
     expect((endEvents[0] as any).cancelled).toBe(true);
+  });
+
+  it('does not leave editing.active stuck when the editor never opens (veto)', () => {
+    setupPlugins();
+
+    // A cell editor can bail out of opening (e.g. isCancelBeforeStart), leaving
+    // the manager not editing. The plugin must not mark editing.active in that
+    // case, or the flag sticks and blocks every future edit.
+    const mockMgr = { startEdit: jest.fn(), isEditing: jest.fn(() => false) };
+    store.exec('editing:bind', mockMgr);
+
+    store.exec('editing:startEdit', { row: 0, col: 0 });
+    expect(mockMgr.startEdit).toHaveBeenCalled();
+    expect(store.get('editing.active')).toBeNull();
+
+    // Not stuck: a subsequent edit that does open still activates.
+    mockMgr.isEditing.mockReturnValue(true);
+    store.exec('editing:startEdit', { row: 1, col: 0 });
+    expect(store.get('editing.active')).toEqual({ row: 1, col: 0 });
   });
 
   it('editing:startEdit does nothing without bound editor manager', () => {

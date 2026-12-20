@@ -9,10 +9,60 @@ import type { GridEvents } from '../../events/grid-events';
 import type { FieldFilterGroup, FieldFilterState } from '../../features/filtering/types';
 import type { OverlayManager } from '../../overlay/overlay-manager';
 
+/**
+ * The addressable pieces of the per-column filter popup. Enterprise theming
+ * targets each part by name to add classes/styles or replace its DOM.
+ */
+export type FilterPopupPart =
+  | 'popup'
+  | 'header'
+  | 'title'
+  | 'close'
+  | 'match'
+  | 'conditions'
+  | 'conditionRow'
+  | 'operatorSelect'
+  | 'valueInput'
+  | 'valueInputTo'
+  | 'addBtn'
+  | 'actions'
+  | 'applyBtn'
+  | 'clearBtn';
+
+/** Context handed to a {@link FilterPopupCustomization.render} slot override. */
+export interface FilterPartContext {
+  part: FilterPopupPart;
+  columnDef: ColumnDef;
+  dataCol: number;
+  /** The element the popup built by default — decorate or discard it. */
+  defaultElement: HTMLElement;
+}
+
+/**
+ * Fine-grained customization surface for the filter popup. Core applies it when
+ * building the popup; enterprise `filterTheme()` is the ergonomic way to supply
+ * it. All fields optional — an absent surface leaves the default popup untouched.
+ */
+export interface FilterPopupCustomization {
+  /** CSS custom properties set on the popup root (e.g. `--zg-filter-radius`). */
+  tokens?: Record<string, string>;
+  /** Per-part class/inline-style additions, composed over the defaults. */
+  parts?: Partial<
+    Record<FilterPopupPart, { class?: string | string[]; style?: Record<string, string> }>
+  >;
+  /**
+   * Per-part DOM replacement. Returning an element swaps the default; returning
+   * nothing keeps it. Replacing a control part (`operatorSelect`/`valueInput*`)
+   * requires the returned element to expose a `.value` — it becomes the control.
+   */
+  render?: Partial<Record<FilterPopupPart, (ctx: FilterPartContext) => HTMLElement | void>>;
+}
+
 export interface FilterUIOptions {
   container: HTMLElement;
   events: EventEmitter<GridEvents>;
   columns?: ColumnDef[];
+  customization?: FilterPopupCustomization;
   getFilterState: () => FilterModel[];
   getFilterExpression: () => FilterExpression | null;
   setColumnFilter: (
@@ -25,6 +75,8 @@ export interface FilterUIOptions {
   clearQuickFilter: () => void;
   clearAllFilters: () => void;
   getColumnDef: (dataCol: number) => ColumnDef | undefined;
+  /** The column's raw value in every source row — feeds a `filterComponent` value list. */
+  getColumnValues: (dataCol: number) => unknown[];
   mapVisualToDataCol: (visualCol: number) => number;
 }
 
@@ -42,6 +94,12 @@ export interface ChipDescriptor {
 export interface ColumnLabelResolver {
   getColumnLabelByField(field: string): string;
   getColumnLabelByIndex(index: number): string;
+  /**
+   * Render a condition value for display in a chip using the column's own
+   * conventions (e.g. a date column formats its timestamp with its renderer's
+   * format). Returns `null` to fall back to the generic value formatter.
+   */
+  formatFieldValue?(field: string, value: unknown): string | null;
 }
 
 export interface FilterChipActions {
@@ -62,7 +120,9 @@ export interface FilterPopupOptions {
   dataCol: number;
   columnDef: ColumnDef;
   existing?: FilterModel;
+  customization?: FilterPopupCustomization;
   setColumnFilter: FilterUIOptions['setColumnFilter'];
   clearColumnFilter: FilterUIOptions['clearColumnFilter'];
+  getColumnValues: FilterUIOptions['getColumnValues'];
   getColumnLabel(column: ColumnDef, index: number): string;
 }

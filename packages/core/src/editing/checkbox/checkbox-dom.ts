@@ -28,8 +28,8 @@ export function createContainer(
   label.style.width = '100%';
   label.style.height = '100%';
   label.style.boxSizing = 'border-box';
-  label.style.background = '#fff';
-  label.style.border = '2px solid #4CAF50';
+  label.style.background = 'var(--zg-bg-editing, #fff)';
+  label.style.border = '2px solid var(--zg-border-editing, #4CAF50)';
 
   // Set data attributes
   label.dataset['row'] = String(params.cell.row);
@@ -51,7 +51,7 @@ export function createContainer(
  * @returns The configured checkbox element
  */
 export function createCheckboxElement(
-  value: boolean | null,
+  value: unknown,
   params: EditorParams,
   options: Required<Omit<CheckboxEditorOptions, 'validator'>> & {
     validator?: (value: boolean | null) => boolean | string;

@@ -40,6 +40,14 @@ export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin
             clearColumnFilter: (column) => {
               store.exec('filter:clearColumn', column);
             },
+            getColumnValues: (dataCol: number) => {
+              const raw = (store.get('rows.raw') as unknown[][]) ?? [];
+              const values = new Array(raw.length);
+              for (let row = 0; row < raw.length; row++) {
+                values[row] = raw[row]?.[dataCol];
+              }
+              return values;
+            },
             clearQuickFilter: () => {
               store.exec('filter:clearQuickFilter');
             },

@@ -19,6 +19,13 @@ export interface SelectEditorOptions {
    * Placeholder for empty selection
    */
   placeholder?: string;
+
+  /**
+   * Custom check run on commit against the selected value. Return `true` to
+   * accept, or a string to reject with that message (e.g. require a non-empty
+   * pick when `allowEmpty` is on). Parity with the text/number editors.
+   */
+  validator?: (value: any) => boolean | string;
 }
 
 /**
@@ -59,17 +66,19 @@ export class SelectEditor implements CellEditor<any> {
     this.select = document.createElement('select');
     this.select.className = 'zg-editor zg-select-editor';
 
-    // Styling
+    // Styling. Colors follow the active theme so the control and its option
+    // list stay legible on dark themes.
     this.select.style.cssText = `
       width: 100%;
       height: 100%;
-      border: 2px solid #4caf50;
+      border: 2px solid var(--zg-border-editing, #4caf50);
       padding: 0 8px;
       font-family: inherit;
       font-size: inherit;
       outline: none;
       box-sizing: border-box;
-      background: white;
+      background: var(--zg-bg-editing, #fff);
+      color: var(--zg-text-primary, #1e293b);
     `;
 
     // Add empty option if allowed
@@ -141,8 +150,18 @@ export class SelectEditor implements CellEditor<any> {
     this.select?.focus();
   }
 
-  isValid(): boolean {
-    // Select always has valid value (from dropdown)
+  isValid(): boolean | { valid: boolean; message?: string } {
+    // The value always comes from the dropdown, so it's structurally valid; only
+    // a custom validator can reject it (e.g. forbid an empty selection).
+    if (this.options?.validator) {
+      const result = this.options.validator(this.getValue());
+      if (result !== true) {
+        return {
+          valid: false,
+          message: typeof result === 'string' ? result : 'Invalid value',
+        };
+      }
+    }
     return true;
   }
 

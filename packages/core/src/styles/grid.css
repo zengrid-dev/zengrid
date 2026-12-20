@@ -93,6 +93,16 @@
   z-index: 1;
 }
 
+/* Full-width row: one cell spanning the whole content width, drawn in place of
+   the row's per-column cells (group headers, detail panels, embedded content).
+   It sits above neighbouring cells so its own background/border reads cleanly,
+   and drops the default single-line clipping so custom content can lay out. */
+.zg-cell-full-width {
+  z-index: 1;
+  background: var(--zg-bg-color, #fff);
+  overflow: hidden;
+}
+
 /* Pinned rows: fixed top/bottom bands overlaying the scroll area. The bands sit
    above the scrolling body and carry an opaque background so the duplicate of the
    row still visible in the body doesn't bleed through. */
@@ -242,6 +252,24 @@
 .zg-cell-invalid {
   background: color-mix(in srgb, var(--zg-error, #d32f2f) 12%, transparent);
   color: var(--zg-error, #d32f2f);
+}
+
+/* Popup editor: floats over/under the cell and sizes to its own content
+   (ColumnDef.editorPopup / CellEditor.isPopup). Gives the floating box a card
+   chrome so an editor larger than the cell reads as a distinct panel. */
+.zg-editor-container--popup {
+  background: var(--zg-bg, #fff);
+  border: 1px solid var(--zg-border-strong, var(--zg-border, #cbd5e1));
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  overflow: visible;
+}
+
+/* Full-row editing (editType: 'fullRow'): each editable cell in the row opens its
+   own editor at once. The accent bar marks the row as being edited as a unit. */
+.zg-row-editor-cell {
+  box-shadow: inset 0 0 0 1px var(--zg-primary, #2563eb);
+  background: var(--zg-bg, #fff);
 }
 
 /* Inline validation message shown under a blocked editor (invalidEditMode: 'block') */

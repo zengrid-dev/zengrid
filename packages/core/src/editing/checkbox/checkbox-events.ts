@@ -47,6 +47,9 @@ export class CheckboxEventManager {
     // Blur handling
     if (this.options.stopOnBlur) {
       checkbox.addEventListener('blur', () => {
+        // Honor the grid's stopEditingWhenCellsLoseFocus: skip the blur commit
+        // when the editor is configured to persist on focus loss.
+        if (params.stopEditingOnBlur === false) return;
         // Small delay to allow for other events to fire first
         setTimeout(() => {
           if (!this.state.isDestroyed) {
@@ -55,6 +58,21 @@ export class CheckboxEventManager {
         }, 100);
       });
     }
+
+    // Own the Space key on the checkbox itself. The editor manager's keydown
+    // handler only acts on Enter/Escape/Tab and never forwards to the editor's
+    // onKeyDown, so without this the browser's native Space toggle runs — which
+    // can only move checked ⇄ unchecked and never reaches the indeterminate
+    // state. Drive the (possibly tri-state) cycle ourselves and suppress the
+    // native toggle; Enter/Escape/Tab still bubble to the manager for commit/
+    // cancel/tab.
+    checkbox.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleCheckbox();
+      }
+    });
 
     // Prevent event propagation to grid
     checkbox.addEventListener('click', (e: MouseEvent) => {
@@ -67,24 +85,31 @@ export class CheckboxEventManager {
   }
 
   /**
-   * Toggle checkbox state, handling indeterminate if enabled
+   * Toggle checkbox state, handling indeterminate if enabled.
+   *
+   * Two-state (default): checked ⇄ unchecked. Tri-state
+   * (`allowIndeterminate`): cycles checked → unchecked → indeterminate →
+   * checked, so every state is reachable from the keyboard/click (the previous
+   * logic jumped checked → indeterminate and never landed on unchecked).
    */
   toggleCheckbox(): void {
-    if (!this.state.checkboxElement || this.options.disabled) return;
+    const el = this.state.checkboxElement;
+    if (!el || this.options.disabled) return;
 
-    if (this.state.checkboxElement.indeterminate && this.options.allowIndeterminate) {
-      // Indeterminate → Checked
-      this.state.checkboxElement.indeterminate = false;
-      this.state.checkboxElement.checked = true;
-    } else if (this.state.checkboxElement.checked) {
-      // Checked → Unchecked (or Indeterminate if allowed)
-      this.state.checkboxElement.checked = false;
-      if (this.options.allowIndeterminate) {
-        this.state.checkboxElement.indeterminate = true;
+    if (this.options.allowIndeterminate) {
+      if (el.indeterminate) {
+        // Indeterminate → Checked
+        el.indeterminate = false;
+        el.checked = true;
+      } else if (el.checked) {
+        // Checked → Unchecked
+        el.checked = false;
+      } else {
+        // Unchecked → Indeterminate
+        el.indeterminate = true;
       }
     } else {
-      // Unchecked → Checked
-      this.state.checkboxElement.checked = true;
+      el.checked = !el.checked;
     }
 
     this.updateAriaAttributes();
@@ -102,7 +127,7 @@ export class CheckboxEventManager {
   updateAriaAttributes(): void {
     if (!this.state.checkboxElement) return;
 
-    const value = this.checkboxState.getValue(this.state.checkboxElement);
+    const value = this.checkboxState.getCheckedState(this.state.checkboxElement);
     this.checkboxState.updateAriaChecked(this.state.checkboxElement, value);
   }
 
@@ -112,8 +137,11 @@ export class CheckboxEventManager {
   handleCommit(): void {
     if (this.state.isDestroyed || !this.state.params) return;
 
+    // Commit the encoded value, but validate against the raw checked state.
     const value = this.checkboxState.getValue(this.state.checkboxElement);
-    const validationResult = this.isValid(value);
+    const validationResult = this.isValid(
+      this.checkboxState.getCheckedState(this.state.checkboxElement)
+    );
 
     // Check if valid
     let isValid = false;
@@ -202,20 +230,13 @@ export class CheckboxEventManager {
       this.handleCancel();
       return true;
     } else if (event.key === ' ' || event.key === 'Spacebar') {
-      // Space toggles the checkbox
-      // Handle indeterminate state manually
-      if (
-        this.state.checkboxElement &&
-        this.state.checkboxElement.indeterminate &&
-        this.options.allowIndeterminate
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.state.checkboxElement.indeterminate = false;
-        this.state.checkboxElement.checked = true;
-        this.updateAriaAttributes();
-        return true;
-      }
+      // Drive the toggle ourselves for every mode (including the tri-state
+      // cycle) and suppress the input's native space toggle, which can only
+      // move checked ⇄ unchecked and would never reach indeterminate.
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggleCheckbox();
+      return true;
     }
 
     // Don't propagate other keys to grid (avoid navigation while editing)

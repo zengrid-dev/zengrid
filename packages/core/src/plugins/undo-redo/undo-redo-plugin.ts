@@ -94,6 +94,8 @@ export function createUndoRedoPlugin(options?: UndoRedoPluginOptions): GridPlugi
         clear: () => store.exec('undoRedo:clear'),
         canUndo: () => store.get('undoRedo.canUndo'),
         canRedo: () => store.get('undoRedo.canRedo'),
+        getUndoCount: () => mgr.getUndoCount(),
+        getRedoCount: () => mgr.getRedoCount(),
       });
 
       return { teardown: [() => mgr.clear()] };

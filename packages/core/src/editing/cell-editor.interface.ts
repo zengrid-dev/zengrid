@@ -43,6 +43,39 @@ export interface CellEditor<T = any> {
    * @returns True if handled, false to propagate
    */
   onKeyDown?(event: KeyboardEvent): boolean;
+
+  /**
+   * Render the editor as a floating popup instead of clamped to the cell box.
+   * A popup editor is positioned relative to the cell (see
+   * {@link getPopupPosition}) and sizes to its own content, so editors larger
+   * than the cell (dropdowns, dialogs, multi-line panels) aren't cropped.
+   * A column can also opt in declaratively via `ColumnDef.editorPopup`.
+   * @returns `true` to render as a popup
+   */
+  isPopup?(): boolean;
+
+  /**
+   * Where a popup editor sits relative to the cell: `'over'` starts at the
+   * cell's top-left (covering it); `'under'` sits directly below. The manager
+   * flips it above the cell when `'under'` would overflow the viewport.
+   * Ignored unless {@link isPopup} (or `ColumnDef.editorPopup`) is on.
+   * @default 'over'
+   */
+  getPopupPosition?(): 'over' | 'under';
+
+  /**
+   * Veto opening the editor. Called once after {@link init}; return `true` to
+   * abort the edit before the editor is shown (e.g. the cell isn't eligible
+   * given the row's state). The editor is destroyed and no `edit:start` fires.
+   */
+  isCancelBeforeStart?(): boolean;
+
+  /**
+   * Veto committing the edit. Called on commit after validation passes and the
+   * value is read; return `true` to discard the edit and revert the cell (as if
+   * Escape was pressed), so the editor can reject its own final value.
+   */
+  isCancelAfterEnd?(): boolean;
 }
 
 /**
@@ -93,6 +126,23 @@ export interface EditorParams {
    * Scroll container for popup scroll handling (grid's scroll container)
    */
   scrollContainer?: HTMLElement;
+
+  /**
+   * Where to place the caret when the editor opens.
+   * - `'all'`: select the whole value so typing replaces it (default, used when
+   *   opening an existing value via double-click / Enter).
+   * - `'end'`: place the caret at the end so typing appends — used for
+   *   type-to-edit, where the first character is already the seeded value.
+   */
+  initialSelection?: 'all' | 'end';
+
+  /**
+   * Whether the editor should commit when its input loses focus (blur).
+   * Mirrors the grid's `editing.stopEditingWhenCellsLoseFocus`. When `false`,
+   * the editor stays open on blur and only closes on Enter/Tab/Escape.
+   * @default true
+   */
+  stopEditingOnBlur?: boolean;
 }
 
 /**

@@ -2,6 +2,8 @@ import type { GridPlugin, PluginDisposable } from '../../reactive/types';
 import { SelectionManager } from '../../features/selection';
 import type { SelectionMode } from '../../features/selection';
 import type { CellRange, CellRef } from '../../types';
+import { resolveAnchorViewRow, viewSpanToDataRuns } from './view-span';
+import type { DataRowRun, ViewAnchor } from './view-span';
 
 export interface SelectionPluginOptions {
   mode?: SelectionMode;
@@ -51,9 +53,18 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
       let dblClickHandler: ((e: MouseEvent) => void) | null = null;
       let contextMenuHandler: ((e: MouseEvent) => void) | null = null;
       let attachedContainer: HTMLElement | null = null;
-      let anchorCell: { row: number; col: number } | null = null;
+      let anchorCell: ViewAnchor | null = null;
 
       const boundIsSelected = mgr.isSelected.bind(mgr);
+
+      // The store's pipeline mapping (available to programmatic callers that
+      // pass source rows, unlike the DOM handlers which get it via attach opts).
+      function storeDataRowToViewRow(dataRow: number): number {
+        const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
+        if (!viewIndices) return dataRow;
+        const viewRow = viewIndices.indexOf(dataRow);
+        return viewRow >= 0 ? viewRow : dataRow;
+      }
 
       function syncToStore(): void {
         const ranges = mgr.getSelectedRanges().map((r) => ({
@@ -90,7 +101,9 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
         (row: number, col: number, additive = false) => {
           if (mode === 'single' || !additive) mgr.clearSelection();
           mgr.selectCell(row, col, additive);
-          store.set('selection.active', { row, col });
+          // `row` is a source index; the active cell is tracked in view
+          // coordinates for rendering/editing.
+          store.set('selection.active', { row: storeDataRowToViewRow(row), col });
           syncToStore();
         },
         'selection'
@@ -100,7 +113,10 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
         'selection:toggleCell',
         (row: number, col: number) => {
           const selected = mgr.toggleCell(row, col);
-          store.set('selection.active', selected ? { row, col } : null);
+          store.set(
+            'selection.active',
+            selected ? { row: storeDataRowToViewRow(row), col } : null
+          );
           syncToStore();
         },
         'selection'
@@ -110,6 +126,22 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
         'selection:selectRange',
         (startRow: number, startCol: number, endRow: number, endCol: number, additive = false) => {
           mgr.selectRange(startRow, startCol, endRow, endCol, additive);
+          syncToStore();
+        },
+        'selection'
+      );
+
+      // Select an explicit set of contiguous source-row runs (one range per
+      // run). This is how a shift-span over a sorted/filtered view is stored:
+      // the caller maps the visual span to runs via viewSpanToDataRuns.
+      store.action(
+        'selection:selectDataRuns',
+        (runs: DataRowRun[], startCol: number, endCol: number, additive = false, wholeRows = false) => {
+          if (mode === 'single' || !additive) mgr.clearSelection();
+          for (const run of runs) {
+            if (wholeRows) mgr.selectRows(run.startRow, run.endRow, true);
+            else mgr.selectRange(run.startRow, startCol, run.endRow, endCol, true);
+          }
           syncToStore();
         },
         'selection'
@@ -180,6 +212,8 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
             const parsed = parseCellFromEvent(event);
             if (!parsed) return;
             const { row, col } = parsed;
+            // data-row is a view index; selection ranges are stored in source
+            // (data) indices so they survive sort/filter changes.
             const dataRow = mapRowToDataIndex(row, opts);
 
             api.fireEvent('cell:click', {
@@ -189,61 +223,75 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
             });
             if (opts.onCellClick) opts.onCellClick(row, col);
 
+            // The active cell stays in view coordinates: keyboard navigation and
+            // the editing plugin read it as an on-screen position.
             store.exec('selection:setActive', { row, col });
 
             // Triple-click the first column to select the entire row.
             if (event.detail >= 3 && col === 0) {
               const additiveRow = (event.ctrlKey || event.metaKey) && !!multiSel;
-              store.exec('selection:selectRows', row, row, additiveRow);
-              anchorCell = { row, col };
+              store.exec('selection:selectRows', dataRow, dataRow, additiveRow);
+              anchorCell = { viewRow: row, dataRow, col };
               return;
             }
 
             const additive = (event.ctrlKey || event.metaKey) && !!multiSel;
 
-            if (event.shiftKey && anchorCell) {
-              if (selType === 'row') {
-                store.exec('selection:selectRows', anchorCell.row, row, additive);
-              } else if (selType === 'column') {
+            if (event.shiftKey && anchorCell && multiSel) {
+              if (selType === 'column') {
                 store.exec('selection:selectColumns', anchorCell.col, col, additive);
               } else {
+                // The shift-span is the set of VIEW rows between the anchor and
+                // the clicked row. Map that span to contiguous source runs —
+                // a single source interval between the endpoints would select
+                // rows outside the visual span (or miss rows inside it).
+                const viewIndices = opts.getViewIndices();
+                const fromViewRow = resolveAnchorViewRow(viewIndices, anchorCell);
+                const runs = viewSpanToDataRuns(viewIndices, fromViewRow, row);
                 store.exec(
-                  'selection:selectRange',
-                  anchorCell.row,
+                  'selection:selectDataRuns',
+                  runs,
                   anchorCell.col,
-                  row,
                   col,
-                  additive
+                  additive,
+                  selType === 'row'
                 );
               }
             } else {
               switch (selType) {
                 case 'row':
                   // Toggle: if this row is already selected (non-additive), deselect it
-                  if (!additive && mgr.isRowSelected(row)) {
+                  if (!additive && mgr.isRowSelected(dataRow)) {
                     store.exec('selection:clear');
                   } else {
-                    store.exec('selection:selectRows', row, row, additive);
+                    store.exec('selection:selectRows', dataRow, dataRow, additive);
                   }
                   break;
                 case 'column':
                   store.exec('selection:selectColumns', col, col, additive);
                   break;
                 case 'range':
-                  store.exec('selection:selectRange', row, col, row, col, additive);
+                  store.exec('selection:selectRange', dataRow, col, dataRow, col, additive);
                   break;
                 default:
                   if (additive) {
                     // Ctrl/Cmd+click toggles the individual cell in a multi-selection
-                    store.exec('selection:toggleCell', row, col);
-                  } else if (mgr.isSelected(row, col)) {
+                    store.exec('selection:toggleCell', dataRow, col);
+                    // toggleCell records the active cell in the data coordinates it
+                    // was called with; re-assert the view-coordinate active cell.
+                    store.exec(
+                      'selection:setActive',
+                      mgr.isSelected(dataRow, col) ? { row, col } : null
+                    );
+                  } else if (mgr.isSelected(dataRow, col)) {
                     // Plain click on the already-selected cell clears it
                     store.exec('selection:clear');
                   } else {
-                    store.exec('selection:selectCell', row, col);
+                    store.exec('selection:selectCell', dataRow, col);
+                    store.exec('selection:setActive', { row, col });
                   }
               }
-              anchorCell = { row, col };
+              anchorCell = { viewRow: row, dataRow, col };
             }
           };
 
@@ -302,6 +350,9 @@ export function createSelectionPlugin(options?: SelectionPluginOptions): GridPlu
         getActive: () => store.get('selection.active'),
         isSelected: (row: number, col: number) => mgr.isSelected(row, col),
         isRowSelected: (row: number) => mgr.isRowSelected(row),
+        isColumnSelected: (col: number) => mgr.isColumnSelected(col),
+        getSelectedRows: () => mgr.getSelectedRows(),
+        getSelectedColumns: () => mgr.getSelectedColumns(),
         hasSelection: () => mgr.hasSelection(),
       });
 

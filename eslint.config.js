@@ -22,6 +22,15 @@ module.exports = [
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'off',
       'no-console': 'warn',
+      // Project convention (AGENTS.md §3): source files max 200 lines.
+      // Warn-level while the legacy burn-down list is worked through.
+      'max-lines': ['warn', { max: 200, skipBlankLines: true, skipComments: true }],
+    },
+  },
+  {
+    files: ['**/*.spec.ts', '**/__tests__/**/*.ts'],
+    rules: {
+      'max-lines': 'off',
     },
   },
   prettierConfig,

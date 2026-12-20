@@ -92,42 +92,44 @@ function describeFieldCondition(
   labels: ColumnLabelResolver
 ): string {
   const label = labels.getColumnLabelByField(condition.field);
+  // Let the column format its own values (e.g. a date column renders its
+  // timestamp as a date) before falling back to the generic formatter.
+  const fmt = (value: any): string =>
+    labels.formatFieldValue?.(condition.field, value) ?? formatValue(value);
 
   switch (condition.operator) {
     case 'eq':
     case 'equals':
-      return `${label} = ${formatValue(condition.value)}`;
+      return `${label} = ${fmt(condition.value)}`;
     case 'neq':
     case 'notEquals':
-      return `${label} != ${formatValue(condition.value)}`;
+      return `${label} != ${fmt(condition.value)}`;
     case 'contains':
-      return `${label} contains ${formatValue(condition.value)}`;
+      return `${label} contains ${fmt(condition.value)}`;
     case 'notContains':
-      return `${label} does not contain ${formatValue(condition.value)}`;
+      return `${label} does not contain ${fmt(condition.value)}`;
     case 'startsWith':
-      return `${label} starts with ${formatValue(condition.value)}`;
+      return `${label} starts with ${fmt(condition.value)}`;
     case 'endsWith':
-      return `${label} ends with ${formatValue(condition.value)}`;
+      return `${label} ends with ${fmt(condition.value)}`;
     case 'gt':
     case 'greaterThan':
-      return `${label} > ${formatValue(condition.value)}`;
+      return `${label} > ${fmt(condition.value)}`;
     case 'gte':
     case 'greaterThanOrEqual':
-      return `${label} >= ${formatValue(condition.value)}`;
+      return `${label} >= ${fmt(condition.value)}`;
     case 'lt':
     case 'lessThan':
-      return `${label} < ${formatValue(condition.value)}`;
+      return `${label} < ${fmt(condition.value)}`;
     case 'lte':
     case 'lessThanOrEqual':
-      return `${label} <= ${formatValue(condition.value)}`;
+      return `${label} <= ${fmt(condition.value)}`;
     case 'between':
-      return `${label} between ${formatValue(condition.value)} and ${formatValue(
-        condition.valueTo
-      )}`;
+      return `${label} between ${fmt(condition.value)} and ${fmt(condition.valueTo)}`;
     case 'in':
-      return `${label} in ${formatValue(condition.value)}`;
+      return `${label} in ${fmt(condition.value)}`;
     case 'notIn':
-      return `${label} not in ${formatValue(condition.value)}`;
+      return `${label} not in ${fmt(condition.value)}`;
     case 'isNull':
     case 'blank':
       return `${label} is blank`;

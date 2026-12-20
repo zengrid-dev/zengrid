@@ -92,40 +92,70 @@ export class FilterCompiler {
    * Compile a single predicate
    */
   private compilePredicate(condition: FilterCondition): FilterPredicate {
-    const { operator, value } = condition;
+    const { operator, value, caseSensitive } = condition;
+    // Text operators fold case by default; `caseSensitive: true` opts into exact
+    // case. Number/date columns pass non-string values, which stay untouched.
+    const fold = (input: any): string =>
+      caseSensitive ? String(input) : String(input).toLowerCase();
 
     switch (operator) {
       case 'equals':
+        // Strings compare case-foldably (consistent with contains); non-strings
+        // keep strict identity so number/date equality is unchanged.
+        if (typeof value === 'string') {
+          const target = fold(value);
+          return (val: any) => val != null && fold(val) === target;
+        }
+        // A `bigint` filter value (from a `filterType: 'bigint'` popup) compares
+        // by arbitrary-precision integer so 64-bit IDs stored as bigint/number/
+        // string all match without `Number()` collision.
+        if (typeof value === 'bigint') {
+          return (val: any) => compareBigInt(val, value) === 0;
+        }
         return (val: any) => val === value;
 
       case 'notEquals':
+        if (typeof value === 'string') {
+          const target = fold(value);
+          return (val: any) => val == null || fold(val) !== target;
+        }
+        if (typeof value === 'bigint') {
+          // Non-integer cells (null, floats, text) are "not equal" to the target.
+          return (val: any) => compareBigInt(val, value) !== 0;
+        }
         return (val: any) => val !== value;
 
       case 'contains':
         return (val: any) => {
           if (val == null) return false;
-          return String(val).toLowerCase().includes(String(value).toLowerCase());
+          return fold(val).includes(fold(value));
         };
 
       case 'notContains':
         return (val: any) => {
           if (val == null) return true;
-          return !String(val).toLowerCase().includes(String(value).toLowerCase());
+          return !fold(val).includes(fold(value));
         };
 
       case 'startsWith':
         return (val: any) => {
           if (val == null) return false;
-          return String(val).toLowerCase().startsWith(String(value).toLowerCase());
+          return fold(val).startsWith(fold(value));
         };
 
       case 'endsWith':
         return (val: any) => {
           if (val == null) return false;
-          return String(val).toLowerCase().endsWith(String(value).toLowerCase());
+          return fold(val).endsWith(fold(value));
         };
 
       case 'greaterThan':
+        if (typeof value === 'bigint') {
+          return (val: any) => {
+            const cmp = compareBigInt(val, value);
+            return cmp !== null && cmp > 0;
+          };
+        }
         return (val: any) => {
           if (val == null) return false;
           const numVal = Number(val);
@@ -136,6 +166,12 @@ export class FilterCompiler {
         };
 
       case 'lessThan':
+        if (typeof value === 'bigint') {
+          return (val: any) => {
+            const cmp = compareBigInt(val, value);
+            return cmp !== null && cmp < 0;
+          };
+        }
         return (val: any) => {
           if (val == null) return false;
           const numVal = Number(val);
@@ -146,6 +182,12 @@ export class FilterCompiler {
         };
 
       case 'greaterThanOrEqual':
+        if (typeof value === 'bigint') {
+          return (val: any) => {
+            const cmp = compareBigInt(val, value);
+            return cmp !== null && cmp >= 0;
+          };
+        }
         return (val: any) => {
           if (val == null) return false;
           const numVal = Number(val);
@@ -156,6 +198,12 @@ export class FilterCompiler {
         };
 
       case 'lessThanOrEqual':
+        if (typeof value === 'bigint') {
+          return (val: any) => {
+            const cmp = compareBigInt(val, value);
+            return cmp !== null && cmp <= 0;
+          };
+        }
         return (val: any) => {
           if (val == null) return false;
           const numVal = Number(val);
@@ -175,10 +223,16 @@ export class FilterCompiler {
         // Expects value to be [min, max] array
         return (val: any) => {
           if (val == null || !Array.isArray(value) || value.length !== 2) return false;
+          // A bigint bound switches to arbitrary-precision integer range checks.
+          if (typeof value[0] === 'bigint' || typeof value[1] === 'bigint') {
+            const lo = compareBigInt(val, value[0]);
+            const hi = compareBigInt(val, value[1]);
+            return lo !== null && hi !== null && lo >= 0 && hi <= 0;
+          }
           const numVal = Number(val);
           const min = Number(value[0]);
           const max = Number(value[1]);
-          if (isNaN(numVal) || isNaN(min) || isNaN(max)) return false;
+          if (isNaN(numVal) || isNaN(max) || isNaN(min)) return false;
           return numVal >= min && numVal <= max;
         };
 
@@ -219,6 +273,40 @@ export class FilterCompiler {
    * Generate cache key for condition
    */
   private getCacheKey(condition: FilterCondition): string {
-    return `${condition.operator}:${JSON.stringify(condition.value)}`;
+    return `${condition.operator}:${condition.caseSensitive ? 'cs' : 'ci'}:${serializeCacheValue(condition.value)}`;
   }
+}
+
+/**
+ * Serialize a condition value for the compile cache key. Plain `JSON.stringify`
+ * throws on `bigint`, so bigint values (and bigints nested in a `between` array)
+ * are written as a `123n` token.
+ */
+function serializeCacheValue(value: unknown): string {
+  return JSON.stringify(value, (_key, val) => (typeof val === 'bigint' ? `${val}n` : val));
+}
+
+/**
+ * Compare two values as arbitrary-precision integers, returning a negative,
+ * zero, or positive number like a sort comparator — or `null` when either side
+ * isn't an integer. A `bigint`, an integer `number`, and an integer numeric
+ * string all convert; floats, `null`/`undefined`, and non-numeric text yield
+ * `null`. This lets `filterType: 'bigint'` columns compare 64-bit IDs without
+ * the precision loss `Number()` incurs past `Number.MAX_SAFE_INTEGER`.
+ */
+function compareBigInt(a: unknown, b: unknown): number | null {
+  const ba = toBigInt(a);
+  const bb = toBigInt(b);
+  if (ba === null || bb === null) return null;
+  return ba < bb ? -1 : ba > bb ? 1 : 0;
+}
+
+function toBigInt(value: unknown): bigint | null {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') return Number.isInteger(value) ? BigInt(value) : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return /^[+-]?\d+$/.test(trimmed) ? BigInt(trimmed) : null;
+  }
+  return null;
 }

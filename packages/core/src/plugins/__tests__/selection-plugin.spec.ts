@@ -204,3 +204,141 @@ describe('SelectionPlugin', () => {
     expect(() => host.destroy()).not.toThrow();
   });
 });
+
+describe('SelectionPlugin interactive (mouse) selection', () => {
+  let container: HTMLElement;
+
+  function makeCell(row: number, col: number): HTMLElement {
+    const cell = document.createElement('div');
+    cell.className = 'zg-cell';
+    cell.setAttribute('data-row', String(row));
+    cell.setAttribute('data-col', String(col));
+    container.appendChild(cell);
+    return cell;
+  }
+
+  function click(cell: HTMLElement, init: MouseEventInit = {}): void {
+    cell.dispatchEvent(new MouseEvent('click', { bubbles: true, ...init }));
+  }
+
+  function attach(opts: {
+    selectionType?: 'cell' | 'row' | 'column' | 'range';
+    enableMultiSelection?: boolean;
+    viewIndices?: number[];
+  }): void {
+    store.exec('selection:attach', {
+      container,
+      selectionType: opts.selectionType ?? 'cell',
+      enableMultiSelection: opts.enableMultiSelection ?? false,
+      rowCount: () => 3,
+      getDataValue: (row: number, col: number) => `${row}:${col}`,
+      getViewIndices: () => opts.viewIndices,
+    });
+  }
+
+  beforeEach(() => {
+    container = document.createElement('div');
+  });
+
+  it('stores clicked cell selections in source (data) row indices', () => {
+    host.use(createCorePlugin({ initialData: [[1], [2], [3]] }));
+    host.use(createSelectionPlugin());
+    // View row 0 displays data row 2 (e.g. after a sort).
+    attach({ viewIndices: [2, 0, 1] });
+
+    click(makeCell(0, 1));
+
+    const ranges = store.get('selection.ranges') as CellRange[];
+    expect(ranges).toEqual([{ startRow: 2, endRow: 2, startCol: 1, endCol: 1 }]);
+    const isSelected = api.getMethod('selection', 'isSelected') as Function;
+    expect(isSelected(2, 1)).toBe(true);
+    expect(isSelected(0, 1)).toBe(false);
+    // The active cell stays in view coordinates for rendering/editing.
+    expect(store.get('selection.active')).toEqual({ row: 0, col: 1 });
+  });
+
+  it('stores clicked row selections in source (data) row indices', () => {
+    host.use(createCorePlugin({ initialData: [[1], [2], [3]] }));
+    host.use(createSelectionPlugin());
+    attach({ selectionType: 'row', viewIndices: [2, 0, 1] });
+
+    click(makeCell(1, 0));
+
+    const ranges = store.get('selection.ranges') as CellRange[];
+    expect(ranges.length).toBe(1);
+    expect(ranges[0].startRow).toBe(0);
+    expect(ranges[0].endRow).toBe(0);
+  });
+
+  it('shift-click extends the range in source (data) row indices', () => {
+    host.use(createCorePlugin({ initialData: [[1], [2], [3]] }));
+    host.use(createSelectionPlugin({ enableMultiSelection: true }));
+    attach({ selectionType: 'row', enableMultiSelection: true, viewIndices: [2, 0, 1] });
+
+    click(makeCell(0, 0)); // data row 2 becomes the anchor
+    click(makeCell(2, 0), { shiftKey: true }); // data row 1
+
+    // The visual span covers all three view rows, whose data rows [2, 0, 1]
+    // form two contiguous source runs: {2} and {0..1}.
+    const ranges = store.get('selection.ranges') as CellRange[];
+    expect(ranges.length).toBe(2);
+    const covered = new Set<number>();
+    for (const r of ranges) {
+      for (let row = r.startRow; row <= r.endRow; row++) covered.add(row);
+    }
+    expect(covered).toEqual(new Set([0, 1, 2]));
+  });
+
+  it('shift-click over a non-contiguous source span selects exactly the displayed rows', () => {
+    host.use(createCorePlugin({ initialData: [[1], [2], [3], [4]] }));
+    host.use(createSelectionPlugin({ enableMultiSelection: true }));
+    attach({ selectionType: 'cell', enableMultiSelection: true, viewIndices: [2, 0, 3, 1] });
+
+    click(makeCell(0, 0)); // data row 2 becomes the anchor
+    click(makeCell(1, 0), { shiftKey: true }); // data row 0
+
+    // Visual span = view rows 0-1 → data rows {2, 0}. A source interval
+    // between the endpoints (0..2) would wrongly include data row 1.
+    const ranges = store.get('selection.ranges') as CellRange[];
+    expect(ranges).toEqual([
+      { startRow: 2, endRow: 2, startCol: 0, endCol: 0 },
+      { startRow: 0, endRow: 0, startCol: 0, endCol: 0 },
+    ]);
+  });
+
+  it('shift-click after filtering does not select hidden rows', () => {
+    host.use(createCorePlugin({ initialData: [[1], [2], [3]] }));
+    host.use(createSelectionPlugin({ enableMultiSelection: true }));
+    // Data row 1 is filtered out of the view.
+    attach({ selectionType: 'row', enableMultiSelection: true, viewIndices: [2, 0] });
+
+    click(makeCell(0, 0)); // data row 2
+    click(makeCell(1, 0), { shiftKey: true }); // data row 0
+
+    const ranges = store.get('selection.ranges') as CellRange[];
+    const isRowSelected = api.getMethod('selection', 'isRowSelected') as Function;
+    expect(isRowSelected(2)).toBe(true);
+    expect(isRowSelected(0)).toBe(true);
+    expect(isRowSelected(1)).toBe(false);
+    expect(ranges.length).toBe(2);
+  });
+
+  it('shift-click behaves like a plain click in single-selection mode', () => {
+    host.use(createCorePlugin({ initialData: [[1], [2], [3]] }));
+    host.use(createSelectionPlugin());
+    attach({ selectionType: 'row' });
+
+    click(makeCell(0, 0));
+    click(makeCell(2, 0), { shiftKey: true });
+
+    const ranges = store.get('selection.ranges') as CellRange[];
+    expect(ranges).toEqual([
+      {
+        startRow: 2,
+        endRow: 2,
+        startCol: 0,
+        endCol: Number.MAX_SAFE_INTEGER,
+      },
+    ]);
+  });
+});

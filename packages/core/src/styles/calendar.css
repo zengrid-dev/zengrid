@@ -1,7 +1,17 @@
 /**
  * Calendar theming — vanilla-calendar overrides for the single date picker and
  * the custom date-range picker, including weekend/holiday cross-browser fixes.
+ *
+ * The base layout + default themes ship from vanilla-calendar-pro itself (a
+ * declared dependency). They MUST be imported or the calendar renders as an
+ * unstyled vertical stack of day numbers. The @import rules stay at the top of
+ * this file (CSS requires @import before any other rule); the consumer's bundler
+ * resolves the bare specifiers from node_modules, so the calendar CSS ships with
+ * the aggregated stylesheet.
  */
+@import 'vanilla-calendar-pro/styles/index.css';
+@import 'vanilla-calendar-pro/styles/themes/light.css';
+@import 'vanilla-calendar-pro/styles/themes/dark.css';
 
 /* ============================================
    Date Picker Calendar Overrides

@@ -228,7 +228,8 @@ export function createColumnPlugin(opts: ColumnPluginOptions): GridPlugin {
           const oldWidth = scroller.getColWidth(col);
 
           if (columnModel) {
-            const columnId = `col-${col}`;
+            const columnId = columnModel.getVisibleColumnsInOrder()[col]?.id;
+            if (!columnId) return;
             columnModel.setWidth(columnId, width);
           } else {
             scroller.updateColWidth(col, width);
@@ -280,7 +281,8 @@ export function createColumnPlugin(opts: ColumnPluginOptions): GridPlugin {
         'column:setConstraints',
         (col: number, constraints: ColumnConstraints) => {
           if (columnModel) {
-            const columnId = `col-${col}`;
+            const columnId = columnModel.getVisibleColumnsInOrder()[col]?.id;
+            if (!columnId) return;
             columnModel.setConstraints(columnId, constraints);
           } else {
             resizeManager?.setColumnConstraints(col, constraints);

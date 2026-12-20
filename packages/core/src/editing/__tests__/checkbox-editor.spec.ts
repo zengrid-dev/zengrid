@@ -188,6 +188,57 @@ describe('CheckboxEditor', () => {
     });
   });
 
+  describe('declarative editorOptions (params.options)', () => {
+    it('applies options from params.options when constructed without args', () => {
+      const editor = new CheckboxEditor();
+      editor.init(container, true, { ...params, options: { label: 'From column' } });
+      const labelText = container.querySelector('.zg-checkbox-label');
+      expect(labelText?.textContent).toBe('From column');
+    });
+
+    it('applies className from params.options', () => {
+      const editor = new CheckboxEditor();
+      editor.init(container, true, { ...params, options: { className: 'declarative-class' } });
+      const label = container.querySelector('label');
+      expect(label?.classList.contains('declarative-class')).toBe(true);
+    });
+
+    it('honours allowIndeterminate from params.options for a null value', () => {
+      const editor = new CheckboxEditor();
+      editor.init(container, null, { ...params, options: { allowIndeterminate: true } });
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      expect(checkbox.indeterminate).toBe(true);
+      expect(editor.getValue()).toBeNull();
+    });
+
+    it('params.options override constructor options', () => {
+      const editor = new CheckboxEditor({ label: 'Ctor', disabled: true });
+      editor.init(container, true, { ...params, options: { label: 'Override' } });
+      const labelText = container.querySelector('.zg-checkbox-label');
+      expect(labelText?.textContent).toBe('Override');
+      // Undefined keys in params.options keep the constructor value.
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      expect(checkbox.disabled).toBe(true);
+    });
+
+    it('ignores undefined keys in params.options', () => {
+      const editor = new CheckboxEditor({ label: 'Kept' });
+      editor.init(container, true, { ...params, options: { label: undefined } });
+      const labelText = container.querySelector('.zg-checkbox-label');
+      expect(labelText?.textContent).toBe('Kept');
+    });
+
+    it('applies a validator supplied via params.options', () => {
+      const editor = new CheckboxEditor();
+      editor.init(container, false, {
+        ...params,
+        options: { validator: (v: boolean | null) => v === true || 'Must be checked' },
+      });
+      const result = editor.isValid();
+      expect(result).toEqual({ valid: false, message: 'Must be checked' });
+    });
+  });
+
   describe('getValue()', () => {
     let editor: CheckboxEditor;
 
@@ -323,6 +374,79 @@ describe('CheckboxEditor', () => {
     it('should normalize unknown types to false', () => {
       editor.init(container, {} as any, params);
       expect(editor.getValue()).toBe(false);
+    });
+  });
+
+  describe('value encoding (checkedValue / uncheckedValue / indeterminateValue)', () => {
+    it('opens in the checked state for an arbitrary checkedValue', () => {
+      const editor = new CheckboxEditor({ checkedValue: 'approved', uncheckedValue: 'rejected' });
+      editor.init(container, 'approved', params);
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      expect(checkbox.checked).toBe(true);
+    });
+
+    it('opens in the unchecked state for an arbitrary uncheckedValue', () => {
+      const editor = new CheckboxEditor({ checkedValue: 'approved', uncheckedValue: 'rejected' });
+      editor.init(container, 'rejected', params);
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      expect(checkbox.checked).toBe(false);
+    });
+
+    it('commits the encoded value on toggle', () => {
+      const editor = new CheckboxEditor({ checkedValue: 'approved', uncheckedValue: 'rejected' });
+      editor.init(container, 'rejected', params);
+      expect(editor.getValue()).toBe('rejected');
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      checkbox.click();
+      expect(editor.getValue()).toBe('approved');
+    });
+
+    it('round-trips a numeric encoding through init and getValue', () => {
+      const editor = new CheckboxEditor({ checkedValue: 1, uncheckedValue: 0 });
+      editor.init(container, 1, params);
+      expect(editor.getValue()).toBe(1);
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      checkbox.click();
+      expect(editor.getValue()).toBe(0);
+    });
+
+    it('opens indeterminate and commits the indeterminateValue when tristate', () => {
+      const editor = new CheckboxEditor({
+        allowIndeterminate: true,
+        checkedValue: 1,
+        uncheckedValue: 0,
+        indeterminateValue: -1,
+      });
+      editor.init(container, -1, params);
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      expect(checkbox.indeterminate).toBe(true);
+      expect(editor.getValue()).toBe(-1);
+    });
+
+    it('reads the encoding threaded through params.options', () => {
+      const editor = new CheckboxEditor();
+      editor.init(container, 'Yes', {
+        ...params,
+        options: { checkedValue: 'Yes', uncheckedValue: 'No' },
+      });
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      expect(checkbox.checked).toBe(true);
+      expect(editor.getValue()).toBe('Yes');
+    });
+
+    it('validates against the raw checked state, not the encoded value', () => {
+      const seen: (boolean | null)[] = [];
+      const editor = new CheckboxEditor({
+        checkedValue: 'approved',
+        uncheckedValue: 'rejected',
+        validator: (v) => {
+          seen.push(v);
+          return true;
+        },
+      });
+      editor.init(container, 'approved', params);
+      editor.isValid();
+      expect(seen).toEqual([true]);
     });
   });
 
@@ -474,7 +598,7 @@ describe('CheckboxEditor', () => {
   });
 
   describe('Tri-state Behavior', () => {
-    it('should cycle through indeterminate → checked → unchecked when clicking', () => {
+    it('should cycle indeterminate → checked → unchecked → indeterminate when clicking', () => {
       const editor = new CheckboxEditor({ allowIndeterminate: true });
       editor.init(container, null, params);
 
@@ -491,7 +615,15 @@ describe('CheckboxEditor', () => {
       expect(checkbox.checked).toBe(true);
       expect(editor.getValue()).toBe(true);
 
-      // Click label: checked → unchecked (or indeterminate)
+      // Click label: checked → unchecked (every state is reachable — the old
+      // logic jumped straight back to indeterminate here and never landed on
+      // unchecked)
+      label.click();
+      expect(checkbox.checked).toBe(false);
+      expect(checkbox.indeterminate).toBe(false);
+      expect(editor.getValue()).toBe(false);
+
+      // Click label: unchecked → indeterminate (completes the cycle)
       label.click();
       expect(checkbox.checked).toBe(false);
       expect(checkbox.indeterminate).toBe(true);
@@ -527,11 +659,42 @@ describe('CheckboxEditor', () => {
 
       expect(checkbox.getAttribute('aria-checked')).toBe('mixed');
 
-      label.click();
+      label.click(); // indeterminate → checked
       expect(checkbox.getAttribute('aria-checked')).toBe('true');
 
-      label.click();
+      label.click(); // checked → unchecked
+      expect(checkbox.getAttribute('aria-checked')).toBe('false');
+
+      label.click(); // unchecked → indeterminate
       expect(checkbox.getAttribute('aria-checked')).toBe('mixed');
+    });
+
+    it('should reach the indeterminate state via the Space key', () => {
+      const editor = new CheckboxEditor({ allowIndeterminate: true });
+      editor.init(container, true, params);
+
+      const checkbox = container.querySelector('input') as HTMLInputElement;
+      const press = () =>
+        checkbox.dispatchEvent(
+          new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+        );
+
+      // Start checked; Space drives the full cycle so indeterminate is
+      // reachable from the keyboard (the native input toggle only ever moves
+      // checked ⇄ unchecked).
+      expect(checkbox.checked).toBe(true);
+
+      press(); // checked → unchecked
+      expect(checkbox.checked).toBe(false);
+      expect(checkbox.indeterminate).toBe(false);
+
+      press(); // unchecked → indeterminate
+      expect(checkbox.indeterminate).toBe(true);
+      expect(editor.getValue()).toBe(null);
+
+      press(); // indeterminate → checked
+      expect(checkbox.checked).toBe(true);
+      expect(checkbox.indeterminate).toBe(false);
     });
   });
 

@@ -114,6 +114,13 @@ export class TextEditor implements CellEditor<any> {
     this.isDestroyed = false;
     this.params = params;
 
+    // Merge declarative editorOptions (params.options) over the constructor
+    // options, so `editor: 'text'` + `editorOptions` configures the editor the
+    // same way the instance form (`new TextEditor({...})`) and the sibling
+    // built-in editors (number/select/checkbox) already do. Only defined keys
+    // override, preserving the constructor-resolved defaults otherwise.
+    this.applyDeclarativeOptions(params.options as TextEditorOptions | undefined);
+
     // Clear previous content
     container.innerHTML = '';
 
@@ -128,11 +135,37 @@ export class TextEditor implements CellEditor<any> {
       // Use requestAnimationFrame to ensure DOM is ready
       requestAnimationFrame(() => {
         this.focus();
-        // Select all text if configured
-        if (this.options.selectAllOnFocus && this.inputElement) {
+        if (!this.inputElement) return;
+        // Type-to-edit seeds the first character, so keep the caret at the end
+        // to append; otherwise select all so typing replaces the value.
+        if (params.initialSelection === 'end') {
+          // setSelectionRange throws on some input types (e.g. number); ignore.
+          try {
+            const len = this.inputElement.value.length;
+            this.inputElement.setSelectionRange(len, len);
+          } catch {
+            /* no-op */
+          }
+        } else if (this.options.selectAllOnFocus) {
           this.inputElement.select();
         }
       });
+    }
+  }
+
+  /**
+   * Override the resolved constructor options with any defined keys from the
+   * column's declarative `editorOptions` (passed through as `params.options`).
+   *
+   * @param declarative - Options supplied via the column definition
+   */
+  private applyDeclarativeOptions(declarative?: TextEditorOptions): void {
+    if (!declarative) return;
+    for (const key of Object.keys(declarative) as (keyof TextEditorOptions)[]) {
+      const value = declarative[key];
+      if (value !== undefined) {
+        (this.options as Record<string, unknown>)[key] = value;
+      }
     }
   }
 
@@ -190,15 +223,18 @@ export class TextEditor implements CellEditor<any> {
       input.dataset['field'] = params.column.field;
     }
 
-    // Inline styles for better UX
+    // Inline styles for better UX. Colors resolve through the active theme's
+    // CSS variables (with light-theme fallbacks) so the editor stays legible
+    // on dark themes instead of rendering white text on a white background.
     input.style.width = '100%';
     input.style.height = '100%';
-    input.style.border = '2px solid #4CAF50';
+    input.style.border = '2px solid var(--zg-border-editing, #4CAF50)';
     input.style.outline = 'none';
     input.style.padding = '4px 8px';
     input.style.fontSize = '13px';
     input.style.fontFamily = 'inherit';
-    input.style.backgroundColor = '#fff';
+    input.style.backgroundColor = 'var(--zg-bg-editing, #fff)';
+    input.style.color = 'var(--zg-text-primary, #1e293b)';
     input.style.boxSizing = 'border-box';
 
     // Set up event listeners
@@ -217,6 +253,9 @@ export class TextEditor implements CellEditor<any> {
     // Blur handling
     if (this.options.stopOnBlur) {
       input.addEventListener('blur', () => {
+        // Honor the grid's stopEditingWhenCellsLoseFocus: when the editor is
+        // configured to persist on focus loss, blur must not commit.
+        if (params.stopEditingOnBlur === false) return;
         // Small delay to allow for other click events to fire first
         setTimeout(() => {
           if (!this.isDestroyed) {

@@ -66,6 +66,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
       let pinUnsub: (() => void) | null = null;
       let rowStyleUnsub: (() => void) | null = null;
       let colPinUnsub: (() => void) | null = null;
+      let fullWidthUnsub: (() => void) | null = null;
       let rafId: number | null = null;
 
       // Scroll velocity tracking
@@ -158,8 +159,12 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
           },
           isSelected: (row: number, col: number) => {
             const checker = getSelectionChecker();
-            if (checker) return checker(row, col);
-            return false;
+            if (!checker) return false;
+            // Selection ranges are stored in source (data) row indices, so map
+            // the rendered view row back before querying.
+            const dataRow = mapRowToDataIndex(row);
+            if (dataRow === undefined || dataRow < 0) return false;
+            return checker(dataRow, col);
           },
           isActive: (row: number, col: number) =>
             state.activeCell?.row === row && state.activeCell?.col === col,
@@ -259,6 +264,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             spanProvider: options.spanProvider,
             rowStyleProvider: options.rowStyleProvider,
             colPinProvider: options.colPinProvider,
+            fullWidthProvider: options.fullWidthProvider,
             cellsContainer,
             pinLeftBand: pinLeftBand ?? undefined,
             pinRightBand: pinRightBand ?? undefined,
@@ -286,6 +292,10 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
           // subscribes separately to re-sync its frozen cells).
           colPinUnsub =
             options.colPinProvider?.subscribe?.(() => positioner?.refresh()) ?? null;
+
+          // Re-render when which rows are full-width depends on mutable state.
+          fullWidthUnsub =
+            options.fullWidthProvider?.subscribe?.(() => positioner?.refresh()) ?? null;
 
           // Pinned-row bands (off unless a provider is configured).
           if (options.pinProvider) {
@@ -667,6 +677,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             if (pinUnsub) pinUnsub();
             if (rowStyleUnsub) rowStyleUnsub();
             if (colPinUnsub) colPinUnsub();
+            if (fullWidthUnsub) fullWidthUnsub();
             if (pinnedRenderer) pinnedRenderer.destroy();
             if (positioner) positioner.destroy();
             if (pool) pool.clear();
@@ -677,6 +688,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             pinUnsub = null;
             rowStyleUnsub = null;
             colPinUnsub = null;
+            fullWidthUnsub = null;
             rafId = null;
           },
         ],

@@ -134,6 +134,35 @@ export function applyConditionValue(
   }
 }
 
+/**
+ * Mirror the grid container's theme onto a body-portaled popup.
+ *
+ * `applyTheme` writes the theme as inline `--zg-*` custom properties (plus the
+ * `data-zg-theme`/`data-theme` attributes and `zg-theme-dark` class) on the grid
+ * container — scoped, never on `:root`. The filter popup is appended to
+ * `document.body`, outside the container, so it never inherits those variables and
+ * `--zg-filter-bg: var(--zg-bg-primary)` falls back to the light `:root` defaults.
+ * Copying the container's inline theme vars + theme markers onto the popup makes it
+ * resolve against the active theme instead.
+ */
+export function inheritGridTheme(popup: HTMLElement, container: HTMLElement): void {
+  const inline = container.style;
+  for (let i = 0; i < inline.length; i++) {
+    const prop = inline.item(i);
+    if (prop.startsWith('--zg-')) {
+      popup.style.setProperty(prop, inline.getPropertyValue(prop));
+    }
+  }
+
+  const zgTheme = container.getAttribute('data-zg-theme');
+  if (zgTheme !== null) popup.setAttribute('data-zg-theme', zgTheme);
+
+  const dataTheme = container.getAttribute('data-theme');
+  if (dataTheme !== null) popup.setAttribute('data-theme', dataTheme);
+
+  popup.classList.toggle('zg-theme-dark', container.classList.contains('zg-theme-dark'));
+}
+
 export function positionUnanchoredPopup(
   popup: HTMLElement,
   options: FilterPopupOptions

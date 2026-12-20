@@ -12,6 +12,13 @@ export type {
 export { EditorManager } from './editor-manager';
 export type { EditorManagerOptions } from './editor-manager';
 
+export { RowEditorManager } from './row-editor-manager';
+export type {
+  RowEditorManagerOptions,
+  RowEditChange,
+  RowValidator,
+} from './row-editor-manager';
+
 export { TextEditor } from './text';
 export type { TextEditorOptions } from './text';
 
@@ -45,3 +52,6 @@ export type {
 
 export { CheckboxEditor, createCheckboxEditor } from './checkbox';
 export type { CheckboxEditorOptions } from './checkbox';
+
+export { LargeTextEditor, createLargeTextEditor } from './large-text';
+export type { LargeTextEditorOptions } from './large-text';

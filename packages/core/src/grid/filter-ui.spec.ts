@@ -76,6 +76,7 @@ describe('GridFilterUI', () => {
         field: 'name',
         header: 'Name',
       }),
+      getColumnValues: () => [],
       mapVisualToDataCol: (visualCol) => visualCol,
     });
   });
@@ -226,5 +227,67 @@ describe('GridFilterUI', () => {
     clearAllButton.click();
 
     expect(clearAllFilters).toHaveBeenCalledTimes(1);
+  });
+
+  describe('filterComponent (custom body)', () => {
+    function mountWithComponent(getConditions: () => any) {
+      const values = ['APAC', 'APAC', 'EU', 'US'];
+      const seen: unknown[][] = [];
+      const column = {
+        field: 'region',
+        header: 'Region',
+        filterable: true,
+        filterComponent: (ctx: any) => {
+          seen.push(ctx.getValues());
+          const element = document.createElement('div');
+          element.className = 'test-set-filter';
+          return { element, getConditions };
+        },
+      };
+      filterUI = new GridFilterUI({
+        container,
+        events,
+        columns: [column as any],
+        getFilterState: () => [],
+        getFilterExpression: () => filterExpression,
+        setColumnFilter,
+        setFieldState,
+        clearColumnFilter,
+        clearQuickFilter,
+        clearAllFilters,
+        getColumnDef: () => column as any,
+        getColumnValues: () => values,
+        mapVisualToDataCol: (visualCol) => visualCol,
+      });
+      events.emit('header:filter:click', {
+        columnIndex: 0,
+        column: column as any,
+        hasActiveFilter: false,
+        dropdownType: 'text',
+        anchorElement: anchor,
+      });
+      const popup = document.querySelector('.zg-filter-popup') as HTMLElement;
+      return { popup, seen };
+    }
+
+    it('renders the custom body in place of condition rows and feeds it column values', () => {
+      const { popup, seen } = mountWithComponent(() => null);
+      expect(popup.querySelector('.test-set-filter')).not.toBeNull();
+      expect(popup.querySelector('.zg-filter-popup__conditions')).toBeNull();
+      expect(seen[0]).toEqual(['APAC', 'APAC', 'EU', 'US']);
+    });
+
+    it('applies the body conditions with OR logic on Apply', () => {
+      const { popup } = mountWithComponent(() => [{ operator: 'in', value: ['APAC', 'EU'] }]);
+      (popup.querySelector('.zg-filter-popup__btn.primary') as HTMLButtonElement).click();
+      expect(setColumnFilter).toHaveBeenCalledWith(0, [{ operator: 'in', value: ['APAC', 'EU'] }], 'OR');
+    });
+
+    it('clears the column filter when the body returns null', () => {
+      const { popup } = mountWithComponent(() => null);
+      (popup.querySelector('.zg-filter-popup__btn.primary') as HTMLButtonElement).click();
+      expect(clearColumnFilter).toHaveBeenCalledWith(0);
+      expect(setColumnFilter).not.toHaveBeenCalled();
+    });
   });
 });

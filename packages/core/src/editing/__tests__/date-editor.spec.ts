@@ -195,6 +195,63 @@ describe('DateEditor', () => {
     });
   });
 
+  describe('declarative editorOptions (params.options)', () => {
+    it('should apply format from params.options for the string editor form', () => {
+      editor.init(container, new Date('2024-03-15'), {
+        ...params,
+        options: { format: 'YYYY-MM-DD' },
+      });
+      const input = container.querySelector('input') as HTMLInputElement;
+      expect(input.value).toBe('2024-03-15');
+    });
+
+    it('should apply required from params.options', () => {
+      editor.init(container, null, { ...params, options: { required: true } });
+      const input = container.querySelector('input') as HTMLInputElement;
+      expect(input.required).toBe(true);
+      expect(editor.isValid()).toMatchObject({ valid: false, message: 'Date is required' });
+    });
+
+    it('should apply native-picker type + min/max from params.options', () => {
+      editor.init(container, new Date('2024-06-15'), {
+        ...params,
+        options: {
+          useCalendarPopup: false,
+          type: 'date',
+          minDate: '2024-01-01',
+          maxDate: '2024-12-31',
+        },
+      });
+      const input = container.querySelector('input') as HTMLInputElement;
+      expect(input.type).toBe('date');
+      expect(input.min).toBe('2024-01-01');
+      expect(input.max).toBe('2024-12-31');
+    });
+
+    it('should let params.options override constructor options (defined keys win)', () => {
+      const customEditor = new DateEditor({ format: 'DD/MM/YYYY', placeholder: 'ctor' });
+      customEditor.init(container, new Date('2024-03-15'), {
+        ...params,
+        options: { format: 'MM/DD/YYYY' },
+      });
+      const input = container.querySelector('input') as HTMLInputElement;
+      // format overridden, placeholder preserved from the constructor
+      expect(input.value).toBe('03/15/2024');
+      expect(input.placeholder).toBe('ctor');
+    });
+
+    it('should validate against a min date supplied declaratively', () => {
+      editor.init(container, new Date('2023-12-31'), {
+        ...params,
+        options: { minDate: '2024-01-01' },
+      });
+      expect(editor.isValid()).toMatchObject({
+        valid: false,
+        message: 'Date is before minimum allowed',
+      });
+    });
+  });
+
   describe('getValue()', () => {
     it('should return Date object for valid date input', () => {
       editor.init(container, new Date('2024-03-15'), params);

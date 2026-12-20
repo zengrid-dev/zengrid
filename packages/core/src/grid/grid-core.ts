@@ -28,6 +28,12 @@ import {
   type ExportApi,
   createRowsApi,
   type RowsApi,
+  createEditingApi,
+  type EditingApi,
+  createSelectionApi,
+  type SelectionApi,
+  createUndoRedoApi,
+  type UndoRedoApi,
 } from './api';
 
 export class Zengrid {
@@ -43,6 +49,9 @@ export class Zengrid {
   readonly state: StateApi;
   readonly export: ExportApi;
   readonly rows: RowsApi;
+  readonly editing: EditingApi;
+  readonly selection: SelectionApi;
+  readonly undoRedo: UndoRedoApi;
 
   constructor(container: HTMLElement, options: GridOptions) {
     this.ctx = createSlimContext(container, options);
@@ -58,6 +67,9 @@ export class Zengrid {
     this.scroll = createScrollApi(this.ctx);
     this.export = createExportApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.());
     this.rows = createRowsApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.());
+    this.editing = createEditingApi(this.ctx);
+    this.selection = createSelectionApi(this.ctx);
+    this.undoRedo = createUndoRedoApi(this.ctx);
 
     // state depends on sort + filter
     this.state = createStateApi(this.ctx, this.sort, this.filter);

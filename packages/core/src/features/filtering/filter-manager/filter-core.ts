@@ -378,10 +378,29 @@ export class FilterCore {
   ): ColumnFilter {
     return new ColumnFilter({
       column,
-      conditions,
+      conditions: this.applyColumnCaseSensitivity(column, conditions),
       logic,
       onChange: (model) => this.syncStateFromColumnModel(model),
     });
+  }
+
+  /**
+   * Fold the column's `filterParams.caseSensitive` into each condition so the
+   * text operators match with the column's chosen casing. A condition that
+   * already sets `caseSensitive` keeps its own value.
+   */
+  private applyColumnCaseSensitivity(
+    column: number,
+    conditions: FilterCondition[]
+  ): FilterCondition[] {
+    if (!this.columns?.[column]?.filterParams?.caseSensitive) {
+      return conditions;
+    }
+    return conditions.map((condition) =>
+      condition.caseSensitive === undefined
+        ? { ...condition, caseSensitive: true }
+        : condition
+    );
   }
 
   private syncExecutionState(): void {

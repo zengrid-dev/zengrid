@@ -6,7 +6,7 @@ import { CheckboxEventManager } from './checkbox-events';
 
 export type { CheckboxEditorOptions };
 
-export class CheckboxEditor implements CellEditor<boolean | null> {
+export class CheckboxEditor implements CellEditor<unknown> {
   private options: Required<Omit<CheckboxEditorOptions, 'validator'>> & {
     validator?: (value: boolean | null) => boolean | string;
   };
@@ -24,6 +24,9 @@ export class CheckboxEditor implements CellEditor<boolean | null> {
   constructor(options: CheckboxEditorOptions = {}) {
     this.options = {
       allowIndeterminate: options.allowIndeterminate ?? false,
+      checkedValue: options.checkedValue ?? true,
+      uncheckedValue: options.uncheckedValue ?? false,
+      indeterminateValue: options.indeterminateValue ?? null,
       label: options.label ?? '',
       disabled: options.disabled ?? false,
       checkedText: options.checkedText ?? 'Checked',
@@ -37,9 +40,18 @@ export class CheckboxEditor implements CellEditor<boolean | null> {
     this.checkboxState = new CheckboxState(this.options);
   }
 
-  init(container: HTMLElement, value: boolean | null, params: EditorParams): void {
+  init(container: HTMLElement, value: unknown, params: EditorParams): void {
     this.state.isDestroyed = false;
     this.state.params = params;
+
+    // Merge declarative editorOptions (params.options) over the constructor
+    // options, so `editor: 'checkbox'` + `editorOptions` configures the editor
+    // the same way the instance form (`new CheckboxEditor({...})`) does. Only
+    // defined keys override, preserving the constructor-resolved defaults. The
+    // options object is shared by reference with CheckboxState (and handed to the
+    // DOM/event helpers below), so mutating it in place keeps them all in sync.
+    this.applyDeclarativeOptions(params.options as CheckboxEditorOptions | undefined);
+
     this.state.initialValue = this.checkboxState.normalizeValue(value);
 
     // Clear previous content
@@ -77,16 +89,34 @@ export class CheckboxEditor implements CellEditor<boolean | null> {
     }
   }
 
+  /**
+   * Override the resolved constructor options with any defined keys from the
+   * column's declarative `editorOptions` (passed through as `params.options`).
+   *
+   * @param declarative - Options supplied via the column definition
+   */
+  private applyDeclarativeOptions(declarative?: CheckboxEditorOptions): void {
+    if (!declarative) return;
+    for (const key of Object.keys(declarative) as (keyof CheckboxEditorOptions)[]) {
+      const value = declarative[key];
+      if (value !== undefined) {
+        (this.options as Record<string, unknown>)[key] = value;
+      }
+    }
+  }
+
   onKeyDown(event: KeyboardEvent): boolean {
     return this.eventManager.onKeyDown(event);
   }
 
-  getValue(): boolean | null {
+  getValue(): unknown {
     return this.checkboxState.getValue(this.state.checkboxElement);
   }
 
   isValid(): boolean | ValidationResult {
-    const value = this.getValue();
+    // Validate against the raw checked state (boolean | null), not the encoded
+    // committed value, so validators keep their simple boolean contract.
+    const value = this.checkboxState.getCheckedState(this.state.checkboxElement);
 
     // Custom validator
     if (this.options.validator) {

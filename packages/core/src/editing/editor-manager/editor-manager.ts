@@ -2,11 +2,13 @@ import type { CellEditor, EditorParams } from '../cell-editor.interface';
 import type { CellRef, InvalidEditMode } from '../../types';
 import type { EventEmitter } from '../../events/event-emitter';
 import type { GridEvents } from '../../events/grid-events';
+import type { CellWriteMode } from '../../plugins/editing/apply-cell-write';
 import { TextEditor } from '../text';
 import { NumberEditor } from '../number';
 import { SelectEditor } from '../select';
 import { DateEditor } from '../datetime';
 import { CheckboxEditor } from '../checkbox';
+import { LargeTextEditor } from '../large-text';
 
 /**
  * Editor manager options
@@ -38,9 +40,11 @@ export interface EditorManagerOptions {
   getValue: (row: number, col: number) => any;
 
   /**
-   * Callback to set cell value
+   * Callback to set cell value. Returns which repaint the write needs; a
+   * `'skip'` (a `valueSetter` returned `false`) means nothing was written —
+   * the commit then records no undo entry and emits no `edit:commit`.
    */
-  setValue: (row: number, col: number, value: any) => void;
+  setValue: (row: number, col: number, value: any) => CellWriteMode | void;
 
   /**
    * Callback to get column definition
@@ -76,6 +80,13 @@ export interface EditorManagerOptions {
    * Behavior when an edit fails validation (default: 'block')
    */
   invalidEditMode?: InvalidEditMode;
+
+  /**
+   * Commit the open editor when the user clicks outside it (default: true).
+   * When false, a click outside leaves the editor open — only Enter, Tab, or
+   * Escape close it.
+   */
+  stopEditingWhenCellsLoseFocus?: boolean;
 }
 
 /**
@@ -109,7 +120,7 @@ export class EditorManager {
   private headerHeight: number;
   private events?: EventEmitter<GridEvents>;
   private getValue: (row: number, col: number) => any;
-  private setValue: (row: number, col: number, value: any) => void;
+  private setValue: (row: number, col: number, value: any) => CellWriteMode | void;
   private getColumn?: (col: number) => any;
   private getRowData?: (row: number) => any;
   private getCellElement: (row: number, col: number) => HTMLElement | null;
@@ -117,6 +128,7 @@ export class EditorManager {
   private onEditEnd?: (cell: CellRef, cancelled: boolean) => void;
   private onCommit?: (cell: CellRef, oldValue: any, newValue: any) => void;
   private invalidEditMode: InvalidEditMode;
+  private stopEditingWhenCellsLoseFocus: boolean;
 
   private currentEditor: CellEditor | null = null;
   private editingCell: CellRef | null = null;
@@ -125,6 +137,11 @@ export class EditorManager {
   private boundHandleEditorKeyDown: (event: KeyboardEvent) => void;
   private boundHandleClickOutside: (event: MouseEvent) => void;
   private positionRafId: number | null = null;
+
+  /** Whether the current editor renders as a floating popup (vs inline). */
+  private isPopupEditor = false;
+  /** Where the current popup editor sits relative to its cell. */
+  private popupPosition: 'over' | 'under' = 'over';
 
   /** Registry of popup elements that should not trigger click-outside close */
   private editorPopups: Set<HTMLElement> = new Set();
@@ -145,6 +162,7 @@ export class EditorManager {
     this.onEditEnd = options.onEditEnd;
     this.onCommit = options.onCommit;
     this.invalidEditMode = options.invalidEditMode ?? 'block';
+    this.stopEditingWhenCellsLoseFocus = options.stopEditingWhenCellsLoseFocus ?? true;
     this.boundHandleEditorKeyDown = this.handleEditorKeyDown.bind(this);
     this.boundHandleClickOutside = this.handleClickOutside.bind(this);
 
@@ -154,6 +172,7 @@ export class EditorManager {
     this.registerEditor('select', SelectEditor);
     this.registerEditor('date', DateEditor);
     this.registerEditor('checkbox', CheckboxEditor);
+    this.registerEditor('largeText', LargeTextEditor);
     // Note: DropdownEditor requires options array and should be registered
     // manually with: editorManager.registerEditor('dropdown', DropdownEditor)
   }
@@ -213,16 +232,18 @@ export class EditorManager {
       z-index: 10002;
       overflow: visible;
     `;
-    this.positionEditorContainer(cellElement);
 
-    // Determine editor - supports both instance and string type
+    // Determine editor - supports instance, constructor class, and string type
     if (
       column?.editor &&
       typeof column.editor === 'object' &&
       typeof column.editor.init === 'function'
     ) {
-      // Editor is already an instance - use it directly
+      // Editor is already an instance - use it directly (reused across edits)
       this.currentEditor = column.editor;
+    } else if (typeof column?.editor === 'function') {
+      // Editor is a CellEditor constructor - create a fresh instance per edit
+      this.currentEditor = new (column.editor as new () => CellEditor)();
     } else {
       // Editor is a string type name - look up in registry
       const editorType = (column?.editor as string) || this.getDefaultEditor(currentValue);
@@ -235,6 +256,20 @@ export class EditorManager {
         this.currentEditor = new EditorClass();
       }
     }
+
+    // Popup mode: declarative `editorPopup` wins, else the editor may opt in via
+    // isPopup(). A popup floats and sizes to its own content instead of being
+    // clamped to the cell box.
+    const editor = this.currentEditor!;
+    this.isPopupEditor =
+      column?.editorPopup === true ||
+      (column?.editorPopup !== false && editor.isPopup?.() === true);
+    this.popupPosition =
+      column?.editorPopupPosition ?? editor.getPopupPosition?.() ?? 'over';
+    if (this.isPopupEditor) {
+      this.editorContainer.classList.add('zg-editor-container--popup');
+    }
+    this.positionEditorContainer(cellElement);
 
     // Initialize editor
     const params: EditorParams = {
@@ -255,6 +290,10 @@ export class EditorManager {
       registerPopup: this.registerEditorPopup.bind(this),
       unregisterPopup: this.unregisterEditorPopup.bind(this),
       scrollContainer: this.scrollContainer,
+      // A seeded value (type-to-edit) is already the first typed character, so
+      // put the caret at the end to append; otherwise select all to replace.
+      initialSelection: initialValue !== undefined ? 'end' : 'all',
+      stopEditingOnBlur: this.stopEditingWhenCellsLoseFocus,
     };
 
     const valueToEdit = initialValue !== undefined ? initialValue : currentValue;
@@ -266,8 +305,30 @@ export class EditorManager {
 
     this.currentEditor.init(this.editorContainer, valueToEdit, params);
 
+    // Let the editor veto opening now that it has seen the value/params.
+    if (this.currentEditor.isCancelBeforeStart?.()) {
+      this.currentEditor.destroy();
+      this.currentEditor = null;
+      this.editorContainer.remove();
+      this.editorContainer = null;
+      this.editingCell = null;
+      this.originalValue = null;
+      this.isPopupEditor = false;
+      return;
+    }
+
     // Add to DOM
     this.container.appendChild(this.editorContainer);
+
+    // A popup sizes to its content, so re-run positioning once it has measured
+    // dimensions (flips above the cell if it would overflow the viewport).
+    if (this.isPopupEditor) {
+      requestAnimationFrame(() => {
+        if (!this.editingCell || !this.editorContainer) return;
+        const el = this.getCellElement(this.editingCell.row, this.editingCell.col);
+        if (el) this.positionEditorContainer(el);
+      });
+    }
 
     // Setup keyboard handlers
     this.setupKeyboardHandlers();
@@ -319,18 +380,90 @@ export class EditorManager {
     }
 
     // Get new value
-    const newValue = this.currentEditor.getValue();
     const cell = this.editingCell;
-
     const oldValue = this.originalValue;
 
-    // Set value
-    this.setValue(cell.row, cell.col, newValue);
+    let newValue = this.currentEditor.getValue();
+
+    // Let the editor veto its own final value — revert as if Escape was pressed.
+    if (this.currentEditor.isCancelAfterEnd?.()) {
+      this.cancelEdit();
+      return;
+    }
+
+    // Run the column's valueParser (if any) to turn what the editor produced —
+    // usually the typed string — into the value the row should hold.
+    const column = this.getColumn?.(cell.col);
+    if (column?.valueParser) {
+      newValue = column.valueParser({
+        row: cell.row,
+        field: column.field,
+        newValue,
+        oldValue,
+        data: this.getRowData?.(cell.row),
+      });
+    }
+
+    // Column-level declarative validator — editor-agnostic, runs on the final
+    // (parsed) value with the whole row in scope. Independent of the editor's
+    // own isValid() above so a column can validate any editor type.
+    let columnInvalidMessage: string | null = null;
+    if (column?.validator) {
+      const result = column.validator({
+        value: newValue,
+        oldValue,
+        row: cell.row,
+        col: cell.col,
+        field: column.field,
+        data: this.getRowData?.(cell.row),
+      });
+      const columnValid =
+        result === true ||
+        result === undefined ||
+        (typeof result === 'object' && result !== null && result.valid);
+      if (!columnValid) {
+        columnInvalidMessage =
+          typeof result === 'string'
+            ? result
+            : (typeof result === 'object' && result !== null && result.message) ||
+              'Invalid value';
+      }
+    }
+
+    if (columnInvalidMessage !== null && this.invalidEditMode !== 'commit') {
+      if (this.invalidEditMode === 'revert') {
+        this.cancelEdit();
+      } else {
+        this.markInvalid(columnInvalidMessage);
+      }
+      return;
+    }
+
+    // Set value. A `'skip'` outcome means the column's `valueSetter` rejected
+    // the write: the editor still closes, but nothing was written, so there is
+    // no undo entry and no `edit:commit` — the edit lifecycle ends cleanly.
+    const writeMode = this.setValue(cell.row, cell.col, newValue);
+    if (writeMode === 'skip') {
+      if (this.events) {
+        this.events.emit('edit:end', {
+          cell,
+          value: oldValue,
+          cancelled: false,
+        });
+      }
+
+      if (this.onEditEnd) {
+        this.onEditEnd(cell, false);
+      }
+
+      this.endEdit();
+      return;
+    }
 
     // 'commit' mode: the value failed validation but the caller opted to accept
     // it. Tag the cell (after the re-render from setValue) so the error stays
     // visible after the editor closes.
-    if (!isValid) {
+    if (!isValid || columnInvalidMessage !== null) {
       this.flagInvalidCell(cell);
     }
 
@@ -420,6 +553,8 @@ export class EditorManager {
     // Reset state
     this.editingCell = null;
     this.originalValue = null;
+    this.isPopupEditor = false;
+    this.popupPosition = 'over';
     this.editorPopups.clear();
   }
 
@@ -527,6 +662,36 @@ export class EditorManager {
     let top = cellRect.top - containerRect.top;
     const left = cellRect.left - containerRect.left;
 
+    if (this.isPopupEditor) {
+      // A popup sizes to its own content: anchor its left edge to the cell,
+      // guarantee at least the cell's width, and place it over or under the cell.
+      this.editorContainer.style.left = `${left}px`;
+      this.editorContainer.style.minWidth = `${cellRect.width}px`;
+      this.editorContainer.style.width = 'auto';
+      this.editorContainer.style.height = 'auto';
+
+      const cellTop = top;
+      const cellBottom = cellRect.bottom - containerRect.top;
+      let popupTop = this.popupPosition === 'under' ? cellBottom : cellTop;
+
+      // Flip above the cell when placing it here would overflow the viewport's
+      // bottom (offsetHeight is 0 until the popup has rendered — skip until then).
+      const popupHeight = this.editorContainer.offsetHeight;
+      if (this.scrollContainer && popupHeight > 0) {
+        const scrollRect = this.scrollContainer.getBoundingClientRect();
+        const absBottom = containerRect.top + popupTop + popupHeight;
+        if (absBottom > scrollRect.bottom) {
+          popupTop = cellTop - popupHeight;
+        }
+      }
+
+      if (popupTop < this.headerHeight) {
+        popupTop = this.headerHeight;
+      }
+      this.editorContainer.style.top = `${popupTop}px`;
+      return;
+    }
+
     // Clamp top to not overlap with header
     if (top < this.headerHeight) {
       top = this.headerHeight;
@@ -593,6 +758,12 @@ export class EditorManager {
       target.closest('.date-range-calendar-wrapper') ||
       target.closest('.vanilla-calendar')
     ) {
+      return;
+    }
+
+    // Click is truly outside. When configured to keep editing on focus loss,
+    // leave the editor open (only Enter/Tab/Escape close it).
+    if (!this.stopEditingWhenCellsLoseFocus) {
       return;
     }
 

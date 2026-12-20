@@ -76,6 +76,23 @@ describe('UndoRedoPlugin', () => {
     expect(store.get('undoRedo.canRedo')).toBe(false);
   });
 
+  it('undo reverts an edit still inside the grouping window', () => {
+    host.use(createCorePlugin({ initialData: [[1]] }));
+    host.use(createUndoRedoPlugin()); // grouping enabled (default)
+
+    const setValue = jest.fn();
+    store.exec('undoRedo:recordCellEdit', 0, 0, 'old', 'new', setValue);
+    // Grouped edit is pending (not yet on the stack) but undo is available.
+    expect(store.get('undoRedo.canUndo')).toBe(true);
+
+    store.exec('undoRedo:undo');
+
+    // The pending batch is flushed into a command, then undone → value reverts.
+    expect(setValue).toHaveBeenLastCalledWith(0, 0, 'old');
+    expect(store.get('undoRedo.canUndo')).toBe(false);
+    expect(store.get('undoRedo.canRedo')).toBe(true);
+  });
+
   it('undoRedo:clear resets state', () => {
     host.use(createCorePlugin({ initialData: [[1]] }));
     host.use(createUndoRedoPlugin({ enableCommandGrouping: false }));
@@ -114,6 +131,8 @@ describe('UndoRedoPlugin', () => {
     expect(api.getMethod('undoRedo', 'clear')).toBeDefined();
     expect(api.getMethod('undoRedo', 'canUndo')).toBeDefined();
     expect(api.getMethod('undoRedo', 'canRedo')).toBeDefined();
+    expect(api.getMethod('undoRedo', 'getUndoCount')).toBeDefined();
+    expect(api.getMethod('undoRedo', 'getRedoCount')).toBeDefined();
   });
 
   it('destroy cleans up without error', () => {

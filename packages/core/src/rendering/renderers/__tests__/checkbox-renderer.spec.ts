@@ -31,6 +31,13 @@ describe('CheckboxRenderer', () => {
       expect(renderer).toBeInstanceOf(CheckboxRenderer);
     });
 
+    it('opts out of HTML-string caching (checked state is a DOM property)', () => {
+      // The positioner caches innerHTML on cache hits; a checkbox's checked /
+      // indeterminate state does not serialize into innerHTML, so this must be
+      // false or cached cells restore unchecked.
+      expect(renderer.cacheable).toBe(false);
+    });
+
     it('should accept custom options', () => {
       const onChange = jest.fn();
       const renderer = new CheckboxRenderer({
