@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -25,7 +27,10 @@ const found = ({ manifest, integrity }) =>
 
 test('release pushes run the consumers and publish under the Core tag, never the branch name', () => {
   assert.ok(workflow.includes("branches: ['" + branch + "']"));
-  assert.match(workflow, /publish:\s+needs: \[consumers, unit\]/);
+  assert.match(
+    workflow,
+    /publish:\s+concurrency: zengrid-public-release\s+needs: \[consumers, unit\]/
+  );
   assert.match(workflow, /environment: commercial-certification/);
   assert.match(workflow, /gh release create "\$tag" --target "\$GITHUB_SHA"/);
   assert.doesNotMatch(workflow, /gh release create "\$GITHUB_REF_NAME"/);
@@ -94,4 +99,28 @@ test('missing or rejected npm credentials and missing certification stop publica
   assert.deepEqual(commands, []);
   await assert.rejects(run({}), /unauthorized/);
   assert.deepEqual(commands, ['whoami']);
+});
+
+test('the consumer runner has Chromium, Firefox and WebKit downloads for the locked Playwright', () => {
+  const job = workflow.split('  consumers:')[1].split('  publish:')[0];
+  const os = /runs-on: ubuntu-(\S+)/.exec(job)?.[1];
+  const plan = execFileSync(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.resolve('@playwright/test/cli')),
+      'install',
+      '--dry-run',
+      'chromium',
+      'firefox',
+      'webkit',
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: 'ubuntu' + os + '-x64' },
+    }
+  );
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    const section = plan.split('browser: ' + engine + ' ')[1]?.split('browser:')[0];
+    assert.match(section ?? '', /Download url:/, 'No ' + engine + ' for ubuntu-' + os);
+  }
 });

@@ -5,7 +5,6 @@ on:
     tags: ['v1.7.*']
 permissions:
   contents: read
-concurrency: zengrid-public-release
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -50,7 +49,8 @@ jobs:
       matrix:
         pm: [npm, pnpm]
         target: [js, angular18, angular19, angular20, angular21, react18, react19]
-    runs-on: ubuntu-latest
+    # Playwright 1.57 provides all three browsers for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -67,6 +67,7 @@ jobs:
       - run: node scripts/release/consumer.mjs ${{ matrix.pm }} ${{ matrix.target }}
 
   publish:
+    concurrency: zengrid-public-release
     needs: [consumers, unit]
     runs-on: ubuntu-latest
     environment: commercial-certification
