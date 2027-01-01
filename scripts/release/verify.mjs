@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { root, order } from './versions.mjs';
+import { pendingArchives } from './publish.mjs';
+import { root, order, read, validate } from './versions.mjs';
 
 function run(cmd, ...args) {
-  execFileSync(cmd, args, { cwd: root, stdio: 'inherit', env: { ...process.env, NX_DAEMON: 'false' } });
+  execFileSync(cmd, args, {
+    cwd: root,
+    stdio: 'inherit',
+    env: { ...process.env, NX_DAEMON: 'false' },
+  });
 }
 run('node', 'scripts/release/inventory.mjs', '--community');
-run('node', 'scripts/release/versions.mjs');
-run('node', '--test', 'scripts/release/archives.test.mjs');
+validate();
+run('node', '--test', 'scripts/release/archives.test.mjs', 'scripts/release/publish.test.mjs');
 for (const config of [
   'shared/tsconfig.pure',
   'engine/tsconfig.pure',
@@ -17,7 +22,8 @@ for (const config of [
 ]) {
   run('pnpm', 'exec', 'tsc', '--noEmit', '-p', 'packages/' + config + '.json');
 }
-for (const name of order) {
+// GitHub runs these suites in separate required jobs while the packages build.
+for (const name of process.argv.includes('--pack-only') ? [] : order) {
   run('pnpm', 'exec', 'jest', '--runInBand', '--config', 'packages/' + name + '/jest.config.ts');
 }
 run(
@@ -33,3 +39,8 @@ run(
   '--parallel=1'
 );
 run('node', 'scripts/release/pack.mjs');
+const pending = await pendingArchives(read('dist/release/packages.json'));
+console.log(
+  'Pending npm uploads',
+  pending.map((pkg) => pkg.file)
+);

@@ -1,7 +1,8 @@
 name: Certify and publish Community
 on:
   push:
-    tags: ['v*']
+    branches: ['release-1.7']
+    tags: ['v1.7.*']
 permissions:
   contents: read
 concurrency: zengrid-public-release
@@ -9,15 +10,15 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm release:verify
-      - uses: actions/upload-artifact@v4
+      - run: pnpm release:verify --pack-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: community
           if-no-files-found: error
@@ -25,6 +26,22 @@ jobs:
             dist/release/packages.json
             dist/release/zengrid-*.tgz
             dist/release/community.json
+
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [shared, engine, core, angular, react]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec jest --runInBand --config packages/${{ matrix.package }}/jest.config.ts
 
   consumers:
     needs: verify
@@ -35,14 +52,14 @@ jobs:
         target: [js, angular18, angular19, angular20, angular21, react18, react19]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: community
           path: dist/release
@@ -50,27 +67,49 @@ jobs:
       - run: node scripts/release/consumer.mjs ${{ matrix.pm }} ${{ matrix.target }}
 
   publish:
-    needs: consumers
+    needs: [consumers, unit]
     runs-on: ubuntu-latest
     environment: commercial-certification
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: community
           path: dist/release
-      - run: node scripts/release/versions.mjs
+      - name: Check the release branch and version tag before writing to npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p "require('./packages/core/package.json').version")"
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+            [[ "$tip" == "$GITHUB_SHA" ]] || { echo "::error::Branch has advanced"; exit 1; }
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]] || {
+              echo "::error::Existing $tag belongs to another commit"
+              exit 1
+            }
+          fi
+          echo "tag=$tag" >> "$GITHUB_ENV"
       - name: Verify private certification and publish tested archives in dependency order
         run: node scripts/release/publish.mjs
         env:
           ZENGRID_CERTIFIED_RELEASE: ${{ vars.ZENGRID_CERTIFIED_RELEASE }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+      - name: Create the versioned GitHub release at the tested commit
+        run: |
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
