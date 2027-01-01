@@ -124,7 +124,8 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
         const state = pluginOpts?.state;
         if (!container || (state && state.editingCell)) return;
         const cell = (event.target as HTMLElement).closest('.zg-cell');
-        if (cell) container.focus();
+        // Scrolling the grid into view on mousedown moves the cell before mouseup.
+        if (cell) container.focus({ preventScroll: true });
       };
 
       store.action(

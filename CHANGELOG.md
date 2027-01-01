@@ -15,6 +15,7 @@ before installing from npm.
   selection on attachment. Angular and React both support zero-based `currentPage`.
 - **Editing.** A compatible grid rebuild preserves undo and redo. Changing the
   dataset starts a new history. A rejected edit creates no undo entry.
+- **Focus.** Double-clicking a visible cell in a partially visible grid keeps the page in place while the editor opens.
 - **Updates.** A replacement dataset refreshes visible cells even when the
   sort order and filtered row positions are unchanged.
 - **Plugins.** Angular and React can remove and replace registered plugins.

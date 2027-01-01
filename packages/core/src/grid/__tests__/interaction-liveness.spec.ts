@@ -200,6 +200,27 @@ describe('interaction liveness: lifecycle fires guarded actions', () => {
     expect((commits[0] as any).newValue).toBe('Bobby');
   });
 
+  it('focuses the clicked cell without moving the document during a filtered double-click', () => {
+    grid = boot({
+      rowCount: 3, colCount: 2, rowHeight: 30, colWidth: 100,
+      columns: [
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'name', header: 'Name', editable: true, editor: 'text' },
+      ],
+    }, NUM_NAME);
+    grid.render();
+    grid.sort.apply([{ column: 0, direction: 'desc' }]);
+    grid.filter.set(0, 'notEquals', 1);
+    expect(grid.rows.toSourceIndex(0)).toBe(2);
+    const cell = container.querySelector<HTMLElement>('.zg-cell[data-row="0"][data-col="1"]')!;
+    const focus = jest.spyOn(container, 'focus');
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(document.activeElement).toBe(container);
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(container.querySelector('input.zg-text-editor')).toBeTruthy();
+  });
+
   it('keyboard: lifecycle execs keyboard:setup and makes the container focusable', () => {
     grid = boot({ rowCount: 3, colCount: 2, rowHeight: 30, colWidth: 100 }, NUM_NAME);
     expect(grid.getStore().hasAction('keyboard:setup')).toBe(true);
