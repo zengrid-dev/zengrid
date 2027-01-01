@@ -29,3 +29,20 @@ test('the CommonJS and ESM entry points include usable source maps', () => {
     assert.ok(map.sources.some(path => path.endsWith('ZenGrid.ts')));
   }
 });
+
+test('the Vue 3.5.0 peer accepts the single-parameter ShallowRef declaration', async () => {
+  const { default: ts } = await import('typescript');
+  let count = 0;
+  function visit(node) {
+    if ((ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) &&
+        (node.typeName ?? node.qualifier)?.getText() === 'ShallowRef') {
+      count++;
+      assert.equal(node.typeArguments.length, 1, node.getText());
+    }
+    ts.forEachChild(node, visit);
+  }
+  for (const file of readdirSync(root, { recursive: true })) {
+    if (file.endsWith('.d.ts')) visit(ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true));
+  }
+  assert.ok(count > 0);
+});

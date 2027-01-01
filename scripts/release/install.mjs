@@ -7,7 +7,7 @@ import { versions } from './versions.mjs';
 import { registry } from './registry.mjs';
 
 export const matrix = ['js', 'angular18', 'angular19', 'angular20', 'angular21', 'react18', 'react19', 'vue3'];
-function packages(target) {
+function packages(target, pm) {
   const packages = ['@zengrid/core@' + versions.core];
   const v = Number(target.slice(-2));
   if (target.startsWith('angular')) {
@@ -20,7 +20,10 @@ function packages(target) {
       )
     );
   }
-  if (target === 'vue3') packages.push('@zengrid/vue@' + versions.vue, 'vue@^3.5.0', '@types/node@22');
+  if (target === 'vue3') {
+    const vue = pm === 'npm' ? 'vue@3.5.0' : 'vue@^3.5.0';
+    packages.push('@zengrid/vue@' + versions.vue, vue, '@types/node@22');
+  }
   if (target.startsWith('react')) {
     packages.push(
       '@zengrid/react@' + versions.react,
@@ -44,7 +47,7 @@ export async function install(pm, target, extras = []) {
       pm === 'npm' ? 'install' : 'add',
       '--ignore-scripts',
       '--save-exact',
-      ...packages(target),
+      ...packages(target, pm),
       ...extras,
     ];
     console.log(cwd, pm, args.slice(0, 5).join(' '));

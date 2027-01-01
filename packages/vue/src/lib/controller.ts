@@ -1,4 +1,4 @@
-import { markRaw, nextTick, shallowRef, toRaw, type Slots } from 'vue';
+import { markRaw, nextTick, shallowRef, toRaw, type ShallowRef, type Slots } from 'vue';
 import { gridAdapter, type GridOptions, type Zengrid } from '@zengrid/core';
 import { SlotBridge } from './slots';
 import { listeners } from './events';
@@ -13,8 +13,8 @@ export function controller(
   emit: (event: string, payload: unknown) => void,
   wantsData: () => boolean
 ) {
-  const host = shallowRef<HTMLDivElement>();
-  const instance = shallowRef<Zengrid | null>(null);
+  const host: ShallowRef<HTMLDivElement | undefined> = shallowRef();
+  const instance: ShallowRef<Zengrid | null> = shallowRef(null);
   const bridge = new SlotBridge(slots);
   const resolve = resolveColumns(bridge);
   const initial = props.defaultData;

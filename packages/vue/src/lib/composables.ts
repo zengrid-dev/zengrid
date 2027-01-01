@@ -17,7 +17,7 @@ import {
 
 type Source = MaybeRefOrGetter<Zengrid | null | undefined>;
 
-export function useGridInstance() {
+export function useGridInstance(): ShallowRef<Zengrid | null> {
   const instance = shallowRef<Zengrid | null>(null);
   watch(
     instance,
