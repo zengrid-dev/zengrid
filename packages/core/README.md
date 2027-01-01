@@ -1,7 +1,6 @@
 # @zengrid/core
 
 ZenGrid 1.7.0 for JavaScript and TypeScript. This release uses Shared 1.4.0 and Engine 0.1.0.
-The commands target the release registry once published.
 
 ```sh
 npm install --save-exact @zengrid/core@1.7.0

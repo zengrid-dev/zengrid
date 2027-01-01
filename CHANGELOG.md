@@ -1,8 +1,8 @@
 # ZenGrid release notes
 
-## 1.7.0 preview
+## 1.7.0
 
-The `release-1.7` branch contains the candidate builds for JavaScript, TypeScript,
+ZenGrid 1.7 supports JavaScript, TypeScript,
 Angular 18–21 and React 18–19. Check [published versions](https://zengrid.dev/release-notes/)
 before installing from npm.
 

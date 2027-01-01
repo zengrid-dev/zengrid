@@ -5,7 +5,7 @@ Community branch automatically builds and tests the five npm packages. A matchin
 `v1.7.*` tag can start the same workflow. Enterprise and website pushes do not
 publish to npm.
 
-The candidate includes Shared 1.4.0, Engine 0.1.0 and Core, Angular and React 1.7.0.
+The release includes Shared 1.4.0, Engine 0.1.0 and Core, Angular and React 1.7.0.
 The private distribution pairs Enterprise and License 0.3.0 with that exact set.
 The public workflow has no commercial dependencies or credentials.
 

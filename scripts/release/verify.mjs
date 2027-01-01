@@ -11,7 +11,7 @@ function run(cmd, ...args) {
 }
 run('node', 'scripts/release/inventory.mjs', '--community');
 validate();
-run('node', '--test', 'scripts/release/archives.test.mjs', 'scripts/release/publish.test.mjs');
+run('node', '--test', ...['archives', 'guides', 'publish'].map(name => 'scripts/release/' + name + '.test.mjs'));
 for (const config of [
   'shared/tsconfig.pure',
   'engine/tsconfig.pure',

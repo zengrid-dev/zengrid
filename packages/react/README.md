@@ -4,7 +4,7 @@ React wrapper for the ZenGrid high-performance data grid (`@zengrid/core`).
 
 ## Installation
 
-For React and React DOM 18 or 19, use the matching 1.7.0 packages once published.
+For React and React DOM 18 or 19, use the matching 1.7.0 packages.
 
 ```sh
 npm install --save-exact @zengrid/react@1.7.0 @zengrid/core@1.7.0

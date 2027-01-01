@@ -1,6 +1,6 @@
 # @zengrid/angular
 
-Standalone components for Angular 18–21 with Angular Forms. These commands target release 1.7.0 once published.
+Standalone components for Angular 18–21 with Angular Forms. These commands target release 1.7.0.
 
 ```sh
 npm install --save-exact @zengrid/angular@1.7.0 @zengrid/core@1.7.0

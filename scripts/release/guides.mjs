@@ -61,9 +61,17 @@ export function guide(platform, paid, release) {
     .join('\n\n');
 }
 
+export function installationNotice(published, target) {
+  const link = '[All installations](/guides/framework-installation/).';
+  if (published === target) return link;
+  return '**Release preview** · The versioned commands below target the candidate packages. ' +
+    'Use them after publication or with a registry serving the tested archives. ' + link;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const version = read('../zengrid-enterprise/packages/enterprise/package.json').version;
   const release = { version, coreVersion: versions.core, sharedVersion: versions.shared };
+  const published = read('../zengrid-website/package.json').dependencies['@zengrid/core'];
   const dir = resolve(root, '../zengrid-website/src/content/docs/guides');
   for (const [platform, [name]] of Object.entries(platforms))
     for (const paid of [false, true]) {
@@ -82,7 +90,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         "import DemoPlayground from '../../../components/docs/DemoPlayground.astro';",
         "import { installationExamples } from '../../../frameworks/installation-examples';",
         '',
-        '**Release preview** · The versioned commands below target the candidate packages. Use them after publication or with a registry serving the tested archives. [All installations](/guides/framework-installation/).',
+        installationNotice(published, versions.core),
         '',
         guide(platform, paid, release),
         '',

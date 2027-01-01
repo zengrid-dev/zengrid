@@ -9,7 +9,7 @@ High-performance TypeScript data grid for modern web applications.
 
 ZenGrid is designed for spreadsheet-like UX at scale, with a focus on fast rendering, predictable behavior, and clean extension points.
 
-## ZenGrid 1.7 preview
+## ZenGrid 1.7
 
 The `release-1.7` branch includes the [release notes](CHANGELOG.md),
 [verified installation guides](https://zengrid.dev/guides/framework-installation/) and
