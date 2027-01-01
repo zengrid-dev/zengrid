@@ -1,11 +1,11 @@
 # Framework release checklist for 1.7
 
 Use `release-1.7` for Community, Enterprise and the website. Each push to the
-Community branch automatically builds and tests the five npm packages. A matching
+Community branch automatically builds and tests the six npm packages. A matching
 `v1.7.*` tag can start the same workflow. Enterprise and website pushes do not
 publish to npm.
 
-The release includes Shared 1.4.0, Engine 0.1.0 and Core, Angular and React 1.7.0.
+The release includes Shared 1.4.0, Engine 0.1.0 and Core, Angular, React and Vue 1.7.0.
 The private distribution pairs Enterprise and License 0.3.0 with that exact set.
 The public workflow has no commercial dependencies or credentials.
 
@@ -22,13 +22,13 @@ pnpm release:consumer npm angular18
 
 The verification command inventories public exports, checks npm availability and
 version constraints, typechecks, runs serial Jest suites, builds without the Nx
-cache and packs the five packages. GitHub runs each suite separately. It
-runs the consumer command for npm and pnpm with js, angular18 through angular21, react18 and react19.
+cache and packs the six packages. GitHub runs each suite separately. It
+runs the consumer command for npm and pnpm with js, angular18 through angular21, react18, react19 and vue3.
 The js target covers JavaScript, TypeScript, ESM and CommonJS. The wrappers
 also run SSR and hydration. Each test installs from a temporary localhost registry
 serving only the exact packed ZenGrid dependencies. No dependency overrides are used.
 
-The artifacts in `dist/release` include the five archives, their integrity metadata
+The artifacts in `dist/release` include the six archives, their integrity metadata
 and the Community inventory. Use the same workflow artifact on the private host.
 
 ## Maintain coverage
@@ -76,15 +76,23 @@ If the configuration expires, re-create it before the next release.
 
 1. Review the workflow commit and the `community` artifact from that run.
    On the private host, use a clean checkout of the same commit. For a branch
-   build, create the local tag `v1.7.0` there after checking the commit. Keep it
+   build, create the local tag named by `publicationTag` in `scripts/release/versions.mjs`
+   after checking the commit. Keep it
    local until publication. An existing tag must already identify that commit.
 2. Follow the private certification runbook. Set the environment variable
    `ZENGRID_CERTIFIED_RELEASE` to the digest issued for this commit and these
    archives. Keep all commercial code and test evidence on the private host.
-3. Approve the waiting deployment once the suites and all 14 consumers pass.
+3. Approve the waiting deployment once the suites and all 16 consumers pass.
    GitHub checks the ref, certification and archive integrity,
-   then uploads Shared, Engine, Core, Angular and React in order. It creates the
-   GitHub release at the tested commit using the Core version tag.
+   then uploads missing packages in dependency order. It creates a GitHub release
+   at the tested commit. Check every new README link in production before npm publication.
+
+### Vue supplement
+
+The five original 1.7.0 packages shipped under `v1.7.0`. Leave that tag intact.
+The Vue 1.7.0 addition uses `vue-v1.7.0` on a `release-1.7` branch run. It must
+match all five npm archives before uploading Vue. A subsequent Core patch
+returns to the unified Core tag and all six packages become eligible for publication.
 
 ### First publication of a package name
 

@@ -3,14 +3,18 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
-export const order = ['shared', 'engine', 'core', 'angular', 'react'];
+export const wrappers = ['angular', 'react', 'vue'];
+export const order = ['shared', 'engine', 'core', ...wrappers];
 export const read = (path) => JSON.parse(readFileSync(root + path, 'utf8'));
 export const manifests = Object.fromEntries(
   order.map((p) => [p, read('packages/' + p + '/package.json')])
 );
 export const versions = Object.fromEntries(order.map((p) => [p, manifests[p].version]));
+// The Core 1.7.0 tag is immutable. Vue joined after the other five packages shipped.
+export const vueSupplement = versions.core === '1.7.0';
+export const publicationTag = vueSupplement ? 'vue-v' + versions.vue : 'v' + versions.core;
 export function releaseTag(type, name) {
-  const tag = 'v' + versions.core;
+  const tag = publicationTag;
   const branch = 'release-' + versions.core.split('.').slice(0, 2).join('.');
   assert.ok(type === 'branch' || type === 'tag', 'A release ref is required');
   assert.equal(name, type === 'tag' ? tag : branch, 'Release ref must match the Core version');
@@ -28,7 +32,7 @@ export function validate() {
       if (key.startsWith('@zengrid/')) assert.ok(order.includes(key.slice(9)), key);
     }
   }
-  for (const name of ['angular', 'react']) {
+  for (const name of wrappers) {
     assert.equal(versions[name], versions.core);
     assert.equal(manifests[name].peerDependencies['@zengrid/core'], '>=' + versions.core);
   }

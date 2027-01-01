@@ -26,7 +26,7 @@ export function compile(cwd, target) {
         moduleResolution: 'bundler',
         strict: true,
         experimentalDecorators: true,
-        types: [],
+        types: framework === 'vue' ? ['node'] : [],
         lib: ['ES2022', 'DOM', 'DOM.Iterable', 'ESNext.Disposable'],
         jsx: 'react-jsx',
         outDir: 'build',
@@ -54,7 +54,7 @@ export function compile(cwd, target) {
     assert.throws(()=>require.resolve('@zengrid/enterprise'));
     ${angular ? "await import('@angular/compiler');" : ''}
     ${framework !== 'js' ? "assert.equal(Zengrid,(await import('@zengrid/" + framework + "')).Zengrid);" : ''}
-    ${framework === 'react' ? "assert.equal(Zengrid,require('@zengrid/react').Zengrid);" : ''}
+    ${['react', 'vue'].includes(framework) ? "assert.equal(Zengrid,require('@zengrid/" + framework + "').Zengrid);" : ''}
   `,
     ],
     { cwd, stdio: 'inherit' }

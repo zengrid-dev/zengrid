@@ -1,4 +1,4 @@
-// Serve only the five verified tarballs. External dependencies still come from npm.
+// Serve only the verified tarballs. External dependencies still come from npm.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';

@@ -16,6 +16,7 @@ const paths = {
   engine: 'packages/engine/src/index.ts',
   core: 'packages/core/src/index.ts',
   react: 'packages/react/src/index.ts',
+  vue: 'packages/vue/src/index.ts',
   angular: 'packages/angular/src/public-api.ts',
   license: privateRoot + 'license/src/runtime-index.ts',
   enterprise: privateRoot + 'enterprise/src/index.ts',
@@ -88,6 +89,7 @@ function members(pkg, type, signals) {
 const bindings = {
   angular: members('angular', 'ZenGridComponent', ['input', 'model']),
   react: members('react', 'ZenGridProps'),
+  vue: members('vue', 'ZenGridProps'),
 };
 const events = members('core', 'GridEvents');
 const callbacks = eventBindings(program, events, bindings.react);

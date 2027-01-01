@@ -3,14 +3,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { root, order, versions, manifests, validate } from './versions.mjs';
+import { root, order, wrappers, versions, manifests, validate } from './versions.mjs';
 
 validate();
 const out = join(root, 'dist/release');
 mkdirSync(out, { recursive: true });
 const packages = [];
 for (const name of order) {
-  const wrapper = ['angular', 'react'].includes(name);
+  const wrapper = wrappers.includes(name);
   const cwd = join(root, wrapper ? 'dist' : 'packages', name);
   execFileSync(wrapper ? 'npm' : 'pnpm', ['pack', '--pack-destination', out], { cwd, stdio: 'pipe' });
   const file = 'zengrid-' + name + '-' + versions[name] + '.tgz';

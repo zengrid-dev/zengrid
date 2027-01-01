@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { pendingArchives } from './publish.mjs';
+import { pendingArchives, checkScope } from './publish.mjs';
 import { root, order, read, validate } from './versions.mjs';
 
 function run(cmd, ...args) {
@@ -11,7 +11,7 @@ function run(cmd, ...args) {
 }
 run('node', 'scripts/release/inventory.mjs', '--community');
 validate();
-run('node', '--test', ...['archives', 'guides', 'publish'].map(name => 'scripts/release/' + name + '.test.mjs'));
+run('node', '--test', ...['archives', 'guides', 'publish', 'vue'].map(name => 'scripts/release/' + name + '.test.mjs'));
 for (const config of [
   'shared/tsconfig.pure',
   'engine/tsconfig.pure',
@@ -19,6 +19,7 @@ for (const config of [
   'core/tsconfig',
   'angular/tsconfig.lib',
   'react/tsconfig.lib',
+  'vue/tsconfig.lib',
 ]) {
   run('pnpm', 'exec', 'tsc', '--noEmit', '-p', 'packages/' + config + '.json');
 }
@@ -34,12 +35,14 @@ run(
   '-t',
   'build',
   '-p',
-  'shared,engine,core,@zengrid/angular,react',
+  'shared,engine,core,@zengrid/angular,react,vue',
   '--skip-nx-cache',
   '--parallel=1'
 );
+run('node', '--test', 'packages/vue/contracts/package.test.mjs');
 run('node', 'scripts/release/pack.mjs');
 const pending = await pendingArchives(read('dist/release/packages.json'));
+checkScope(pending);
 console.log(
   'Pending npm uploads',
   pending.map((pkg) => pkg.file)

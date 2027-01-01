@@ -3,6 +3,16 @@
 Use ZenGrid in Vue 3.5+ applications. Install the wrapper with its matching Core build.
 Import the stylesheet once and give the grid a height.
 
+```sh
+npm install --save-exact @zengrid/core@1.7.0 @zengrid/vue@1.7.0
+# or
+pnpm add --save-exact @zengrid/core@1.7.0 @zengrid/vue@1.7.0
+```
+
+[Editable Vue grid](https://www.zengrid.dev/guides/vue-data-grid/) ·
+[Community setup](https://www.zengrid.dev/guides/vue-community/) ·
+[Enterprise extensions](https://www.zengrid.dev/guides/vue-enterprise/)
+
 ```vue
 <script setup lang="ts">
 import { shallowRef } from 'vue'

@@ -11,6 +11,9 @@ const bootstrap = {
     import {bootstrapApplication} from '@angular/platform-browser';
     import {Orders} from './guide/orders-angular.js';
     bootstrapApplication(Orders);`,
+  vue: `import {createApp} from 'vue';
+    import {Orders} from './guide/orders-vue.js';
+    createApp(Orders).mount('#orders');`,
   react: `import {createRoot} from 'react-dom/client';
     import {createElement} from 'react';
     import {Orders} from './guide/orders-react.js';

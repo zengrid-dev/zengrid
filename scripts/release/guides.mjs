@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { platforms, sample } from './samples.mjs';
-import { root, versions, read } from './versions.mjs';
+import { root, versions, read, wrappers } from './versions.mjs';
 
 const details = {
   javascript:
@@ -11,13 +11,15 @@ const details = {
     'Add `<div id="orders"></div>` before the module script. The typed commit handler receives source coordinates. Pass new rows to `orders.update` and call `orders.destroy()` on teardown.',
   angular:
     'Import Orders into a standalone parent and add `<app-orders />`. Set a fresh rows signal value for each update. Read `gridInstance` after render. Angular releases extensions through DestroyRef.',
+  vue:
+    'Save the example as orders.ts. Import Orders into a Vue single-file component and render `<Orders />`. Replace rows with a fresh array. Vue releases the grid when the component unmounts.',
   react:
     'Render `<Orders />` in your root. Use data for parent replacements or defaultData for an initial value only. Keep components stable. Strict Mode can mount a second instance. Effect cleanup releases each grid.',
 };
 const fence = (type, text) => ['```' + type, text, '```'].join('\n');
 export function guide(platform, paid, release) {
   const [name, support, lang] = platforms[platform];
-  const wrapper = ['angular', 'react'].includes(platform);
+  const wrapper = wrappers.includes(platform);
   const { version, coreVersion: core, sharedVersion: shared } = release;
   const packages = [`@zengrid/core@${core}`];
   if (wrapper) packages.push(`@zengrid/${platform}@${core}`);

@@ -43,11 +43,17 @@ npm install @zengrid/core
 pnpm add @zengrid/core
 ```
 
+For [Vue 3.5+](https://www.zengrid.dev/guides/vue-data-grid/), install the matching wrapper.
+
+```sh
+npm install --save-exact @zengrid/core@1.7.0 @zengrid/vue@1.7.0
+```
+
 ## Quick Start
 
 ```ts
 import { Zengrid } from '@zengrid/core';
-import '@zengrid/core/dist/styles.css';
+import '@zengrid/core/styles.css';
 
 const container = document.getElementById('grid-container');
 if (!container) throw new Error('Missing #grid-container');

@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { versions } from './versions.mjs';
 import { registry } from './registry.mjs';
 
-export const matrix = ['js', 'angular18', 'angular19', 'angular20', 'angular21', 'react18', 'react19'];
+export const matrix = ['js', 'angular18', 'angular19', 'angular20', 'angular21', 'react18', 'react19', 'vue3'];
 function packages(target) {
   const packages = ['@zengrid/core@' + versions.core];
   const v = Number(target.slice(-2));
@@ -20,6 +20,7 @@ function packages(target) {
       )
     );
   }
+  if (target === 'vue3') packages.push('@zengrid/vue@' + versions.vue, 'vue@^3.5.0', '@types/node@22');
   if (target.startsWith('react')) {
     packages.push(
       '@zengrid/react@' + versions.react,

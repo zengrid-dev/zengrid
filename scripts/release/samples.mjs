@@ -4,6 +4,7 @@ export const platforms = {
   javascript: ['JavaScript', 'ES modules in a browser app', 'js'],
   typescript: ['TypeScript', 'TypeScript 5.5–5.9 with strict checking', 'ts'],
   angular: ['Angular', 'Angular 18–21 with matching Angular Forms', 'ts'],
+  vue: ['Vue', 'Vue 3.5+ with TypeScript', 'ts'],
   react: ['React', 'React and React DOM 18 or 19', 'tsx'],
 };
 function vanilla(paid) {
@@ -77,6 +78,35 @@ export class Orders {
 }`;
 }
 
+function vue(paid) {
+  return `import { defineComponent, h, shallowRef } from 'vue'
+import { ZenGrid, type ColumnDef, type GridEvents, type VueEditorParams } from '@zengrid/vue'
+
+export const Orders = defineComponent({
+  setup() {
+    const rows = shallowRef([['A', 'Ready'], ['B', 'Queued']])
+    const columns: ColumnDef[] = [
+      { field: 'id', header: 'Order', sortable: true },
+      { field: 'note', header: 'Note', editable: true }
+    ]
+    ${paid ? 'const flash = changeHighlight()\n    const extensions = [flash]\n    ' : ''}function ship() { rows.value = [['A', 'Shipped'], ['B', 'Queued']] }
+    return () => [
+      h('button', { onClick: ship }, 'Ship A'),
+      h(ZenGrid, {
+        columns, data: rows.value, style: { height: '320px' },
+        ${paid ? 'extensions, cellStyleProvider: flash,\n        ' : ''}onEditCommit: (event: GridEvents['edit:commit']) => console.log(event.newValue)
+      }, {
+        'cell-id': ({ value }: { value: unknown }) => h('strong', 'Order ' + value),
+        'editor-note': ({ value, onChange }: VueEditorParams) => h('input', {
+          autofocus: true, value: String(value),
+          onInput: (e: Event) => onChange((e.target as HTMLInputElement).value)
+        })
+      })
+    ]
+  }
+})`
+}
+
 function react(paid) {
   return `import { ${paid ? 'useMemo, ' : ''}useState } from 'react'
 import { ZenGrid, useGridInstance, type GridComponents } from '@zengrid/react'
@@ -113,7 +143,7 @@ activateEnterprise('YOUR_LICENSE_KEY')
 `
     : '';
   const source =
-    styles + activation + (platform === 'react' ? react : platform === 'angular' ? angular : vanilla)(paid);
+    styles + activation + ({ react, angular, vue }[platform] ?? vanilla)(paid);
   return platform === 'javascript'
     ? ts
         .transpileModule(source, {

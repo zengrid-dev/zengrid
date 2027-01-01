@@ -1,13 +1,13 @@
-import { sample } from './samples.mjs';
+import { sample, platforms } from './samples.mjs';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 export function checkSamples(cwd, target, paid) {
-  const platforms = target === 'js' ? ['javascript', 'typescript'] : [target];
+  const selected = target === 'js' ? ['javascript', 'typescript'] : [target];
   const files = [];
-  for (const platform of platforms) {
-    const ext = { react: 'tsx', angular: 'ts', javascript: 'js', typescript: 'ts' }[platform];
+  for (const platform of selected) {
+    const ext = platforms[platform][2];
     const file = 'orders-' + platform + '.' + ext;
     writeFileSync(join(cwd, file), sample(platform, paid));
     if (ext === 'js') execFileSync(process.execPath, ['--check', file], { cwd });

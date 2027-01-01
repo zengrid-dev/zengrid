@@ -3,7 +3,7 @@
 ## 1.7.0
 
 ZenGrid 1.7 supports JavaScript, TypeScript,
-Angular 18–21 and React 18–19. Check [published versions](https://zengrid.dev/release-notes/)
+Angular 18–21, React 18–19 and Vue 3.5+. Check [published versions](https://zengrid.dev/release-notes/)
 before installing from npm.
 
 ### What changed
@@ -27,7 +27,7 @@ before installing from npm.
 
 ### Upgrade a project
 
-Use Core, Angular and React 1.7.0 together. Core installs Shared 1.4.0 and Engine
+Use Core 1.7.0 with the matching Angular, React or Vue wrapper. Core installs Shared 1.4.0 and Engine
 0.1.0. The [installation guides](https://zengrid.dev/guides/framework-installation/)
 include the corresponding npm and pnpm commands. Enterprise customers should use
 both 0.3.0 private archives with these versions and activate once per application.
@@ -43,6 +43,11 @@ row indices for selection even when a sort moves a row.
 - [Angular](scripts/release/examples/angular.ts) with signals and hydration
 - [React](scripts/release/examples/react.tsx) with controlled rows and Strict Mode
 
-Vue 3.5 support is available as a [workspace preview](packages/vue/README.md).
-It has its own demo and is outside the five-package npm release.
+### Vue 1.7.0
+
+The [Vue wrapper](packages/vue/README.md) ships separately under `vue-v1.7.0`.
+Bind rows, selection, sorting and pagination with `v-model`. Use Vue slots for
+cells and editors, and composables for grid state and undo. Try the
+[editable example](https://www.zengrid.dev/guides/vue-data-grid/).
+The original five packages retain their versions and contents.
 See [release checks](docs/release-1.7.md) for the certification procedure.

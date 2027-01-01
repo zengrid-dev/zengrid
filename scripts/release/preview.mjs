@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { root } from './versions.mjs';
+import { root, wrappers } from './versions.mjs';
 
 // Publish bindings and guide links only. Keep the evidence with private file paths local.
 export function updatePreview(versions, matrix, catalog, site) {
@@ -29,7 +29,7 @@ export function updatePreview(versions, matrix, catalog, site) {
     if (process.argv.includes('--write')) writeFileSync(path, contents);
     else assert.equal(readFileSync(path, 'utf8'), contents, 'Stale ' + target);
   }
-  for (const platform of ['react', 'angular']) {
+  for (const platform of wrappers) {
     const setup = readFileSync(resolve(root, site, 'guides/' + platform + '-data-grid.mdx'), 'utf8');
     const install =
       'npm install --save-exact @zengrid/core@' +

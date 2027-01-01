@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { release, requireCertification } from './archives.mjs';
-import { validate, root, releaseTag, publishedVersion, registry } from './versions.mjs';
+import { validate, root, releaseTag, publishedVersion, registry, vueSupplement } from './versions.mjs';
 
 function assertPublished(item, existing) {
   const { name, version } = item.manifest;
@@ -55,10 +55,18 @@ async function waitForInitialUpload(item, query, delay) {
   throw Error('Timed out waiting for first publication of ' + name + '@' + version);
 }
 
+export function checkScope(pending) {
+  if (vueSupplement) {
+    for (const { manifest } of pending)
+      assert.equal(manifest.name, '@zengrid/vue', 'The 1.7.0 supplement may publish only Vue');
+  }
+}
+
 export async function publish({ env, items, digest, query = fetch, npm, delay = setTimeout }) {
   releaseTag(env.GITHUB_REF_TYPE, env.GITHUB_REF_NAME);
   requireCertification(digest, env.ZENGRID_CERTIFIED_RELEASE);
   const pending = await pendingArchives(items, query);
+  checkScope(pending);
   if (!pending.length) return;
   assert.ok(
     env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,

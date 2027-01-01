@@ -3,12 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { publish } from './publish.mjs';
-import { order, versions, root, releaseTag, manifests } from './versions.mjs';
+import { publish, pendingArchives } from './publish.mjs';
+import { order, versions, root, releaseTag, manifests, vueSupplement } from './versions.mjs';
 
 const workflow = readFileSync(root + '.github/workflows/publish.yml', 'utf8');
 const branch = 'release-' + versions.core.split('.').slice(0, 2).join('.');
-const tag = 'v' + versions.core;
+const tag = releaseTag('branch', branch);
 const items = order.map((pkg) => ({
   manifest: { name: '@zengrid/' + pkg, version: versions[pkg] },
   integrity: 'sha512-' + pkg,
@@ -30,7 +30,7 @@ const unclaimedVersion = (url) => {
 const found = ({ manifest, integrity }) =>
   Response.json({ name: manifest.name, version: manifest.version, dist: { integrity } });
 
-test('release pushes run the consumers and publish under the Core tag, never the branch name', () => {
+test('release pushes run the consumers and publish under the correct tag, never the branch name', () => {
   assert.ok(workflow.includes("branches: ['" + branch + "']"));
   assert.match(
     workflow,
@@ -64,7 +64,14 @@ test('all partial uploads resume in dependency order using OIDC without an npm t
       assert.ok(index >= 0);
       return mask & (1 << index) ? found(items[index]) : missing();
     };
-    await publish({ env, items, digest, query, npm: (args) => commands.push(args) });
+    assert.deepEqual(await pendingArchives(items, query), pending);
+    const run = () => publish({ env, items, digest, query, npm: (args) => commands.push(args) });
+    if (vueSupplement && pending.some(({ manifest }) => manifest.name !== '@zengrid/vue')) {
+      await assert.rejects(run(), /only Vue/);
+      assert.deepEqual(commands, []);
+      continue;
+    }
+    await run();
     assert.deepEqual(
       commands.map(([op, path]) => [op, path]),
       pending.map(({ file }) => ['publish', 'dist/release/' + file])
@@ -82,7 +89,7 @@ test('a mismatch or registry error on the last package prevents even the first u
     () => new Response('invalid'),
   ]) {
     const commands = [];
-    const query = (url) => (url.includes('react') ? bad() : missing());
+    const query = (url) => (url.includes('vue') ? bad() : missing());
     await assert.rejects(
       publish({ env, items, digest, query, npm: (args) => commands.push(args) })
     );
@@ -97,7 +104,7 @@ test('missing or rejected npm credentials and missing certification stop publica
     throw Error('unauthorized');
   };
   const run = (overrides) =>
-    publish({ env: { ...env, ...overrides }, items, digest, query: unclaimedVersion, npm });
+    publish({ env: { ...env, ...overrides }, items: [items.at(-1)], digest, query: unclaimedVersion, npm });
   await assert.rejects(run({ ACTIONS_ID_TOKEN_REQUEST_TOKEN: '' }), /id-token/);
   await assert.rejects(run({ ACTIONS_ID_TOKEN_REQUEST_URL: '' }), /id-token/);
   await assert.rejects(run({ ZENGRID_CERTIFIED_RELEASE: '' }), /certification/);
@@ -131,7 +138,7 @@ test('the consumer runner has Chromium, Firefox and WebKit downloads for the loc
   }
 });
 
-test('only the protected job can request OIDC and the five manifests identify this repository', () => {
+test('only the protected job can request OIDC and the package manifests identify this repository', () => {
   const [checks, publishing] = workflow.split('  publish:');
   assert.doesNotMatch(checks, /id-token: write/);
   assert.match(publishing, /id-token: write/);
@@ -143,7 +150,7 @@ test('only the protected job can request OIDC and the five manifests identify th
 });
 
 test('first publication waits for the approved archive and rejects timeouts or different bytes', async () => {
-  const [item] = items;
+  const item = items.at(-1);
   for (const scenario of ['match', 'conflict', 'timeout']) {
     let delays = 0;
     const commands = [];
@@ -169,7 +176,7 @@ test('first publication waits for the approved archive and rejects timeouts or d
 });
 
 test('a first upload completed after preflight is checked and never uploaded twice', async () => {
-  const [item] = items;
+  const item = items.at(-1);
   const { name, version } = item.manifest;
   const commands = [];
   const query = (url) =>
