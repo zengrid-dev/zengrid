@@ -1,0 +1,117 @@
+/* The filter trigger and chip actions share compact, keyboard-accessible controls. */
+.zg-header-filterable .zg-filter-trigger,
+.zg-filter-chip .zg-filter-chip__remove,
+.zg-filter-chip-bar .zg-filter-chip-bar__clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--zg-text-secondary);
+  font: 500 13px/1 var(--zg-font-family);
+  cursor: pointer;
+  transition: background-color var(--zg-transition-fast), color var(--zg-transition-fast);
+}
+
+.zg-header-filterable .zg-filter-trigger {
+  height: min(26px, 100%);
+  aspect-ratio: 1;
+}
+
+.zg-header-filterable .zg-filter-trigger.is-active {
+  color: var(--zg-filter-accent);
+  background: var(--zg-bg-selected);
+}
+
+.zg-header-filterable .zg-filter-trigger:hover,
+.zg-filter-chip .zg-filter-chip__remove:hover,
+.zg-filter-chip-bar .zg-filter-chip-bar__clear:hover {
+  background: var(--zg-bg-selected);
+  color: var(--zg-filter-accent);
+}
+
+.zg-header-filterable .zg-filter-trigger:focus-visible,
+.zg-filter-chip-bar button:focus-visible {
+  outline: 2px solid var(--zg-border-focus);
+  outline-offset: -2px;
+}
+
+.zg-filter-chip-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px min(2.5%, var(--zg-header-padding));
+  padding-inline-start: min(3.5%, calc(var(--zg-header-padding) + 6px));
+  border-bottom: 1px solid var(--zg-border-color);
+  background: var(--zg-bg-secondary);
+  box-sizing: border-box;
+  font: 500 13px/1.4 var(--zg-font-family);
+  container: filter-bar / inline-size;
+}
+
+.zg-filter-chip-bar__title {
+  flex: none;
+  color: var(--zg-text-secondary);
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+}
+
+.zg-filter-chip-bar__list {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.zg-filter-chip-bar .zg-filter-chip-bar__clear {
+  height: 28px;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+
+.zg-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 1px 1px 9px;
+  border: 1px solid var(--zg-border-color);
+  border-radius: 7px;
+  background: var(--zg-bg-primary);
+  color: var(--zg-text-primary);
+  box-shadow: none;
+}
+
+.zg-filter-chip__label {
+  min-width: 0;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: inherit;
+}
+
+.zg-filter-chip .zg-filter-chip__remove {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+}
+
+@container filter-bar (max-width: 334px) {
+  .zg-filter-chip-bar__title { display: none; }
+  .zg-filter-chip__label { font-size: 12px; }
+  .zg-filter-chip-bar .zg-filter-chip-bar__clear { padding-inline: 4px; }
+}

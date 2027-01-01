@@ -1,10 +1,7 @@
 import { ZenGridEngine, type RowId, type RowVersion } from '@zengrid/engine';
 import { EventEmitter } from '../events/event-emitter';
 import type { DataReplaceSource, GridEngineEvents } from '../events/engine-events';
-import {
-  EngineDataAccessor,
-  type GridRowInput,
-} from '../data/data-accessor/engine-data-accessor';
+import { EngineDataAccessor, type GridRowInput } from '../data/data-accessor/engine-data-accessor';
 import type { GridStoreImpl } from '../reactive/store';
 import type { GridOptions } from '../types';
 import { createGridMutationService } from './mutation-contract';
@@ -28,19 +25,20 @@ export interface CreateGridEngineBridgeOptions {
 
 export function createGridEngineBridge(cfg: CreateGridEngineBridgeOptions): GridEngineBridge {
   const { options, store, isDestroyed } = cfg;
-  const userGetRowId = options.getRowId as ((row: GridRowInput, idx: number) => RowId) | undefined;
-  const userGetRowVersion = options.getRowVersion as
-    | ((row: GridRowInput) => RowVersion | undefined)
-    | undefined;
-
+  const userGetRowId = options.getRowId
+    ? (row: GridRowInput, index: number): RowId => options.getRowId?.(row, index) ?? index
+    : undefined;
+  const userGetRowVersion = options.getRowVersion
+    ? (row: GridRowInput): RowVersion | undefined => options.getRowVersion?.(row)
+    : undefined;
   const engine = new ZenGridEngine({
     instanceId: options.instanceId,
     pageSize: options.dataPageSize,
     maxPages: options.dataMaxPages,
     rowCount: options.rowCount,
     schema: options.schema,
-    getRowId: userGetRowId ? (row, idx) => userGetRowId(row, idx) : undefined,
-    getRowVersion: userGetRowVersion ? (row) => userGetRowVersion(row) : undefined,
+    getRowId: userGetRowId,
+    getRowVersion: userGetRowVersion,
   });
 
   let hasPatches = false;
@@ -66,15 +64,32 @@ export function createGridEngineBridge(cfg: CreateGridEngineBridgeOptions): Grid
 
   const s = engine.store;
   const signals: GridEngineSignals = {
-    revision: s.revision, activeBranchId: s.activeBranchId, rowCount: s.rowCount,
-    canUndo: s.canUndo, canRedo: s.canRedo, pendingCount: s.pendingCount,
-    acceptedCount: s.acceptedCount, rejectedCount: s.rejectedCount, errorCount: s.errorCount,
-    conflictCount: s.conflictCount, committedCount: s.committedCount, dirtyRowCount: s.dirtyRowCount,
-    isDirty: s.isDirty, changes: s.changes, proposals: s.proposals, errors: s.errors,
-    conflicts: s.conflicts, checkpoints: s.checkpoints, branches: s.branches,
+    revision: s.revision,
+    activeBranchId: s.activeBranchId,
+    rowCount: s.rowCount,
+    canUndo: s.canUndo,
+    canRedo: s.canRedo,
+    pendingCount: s.pendingCount,
+    acceptedCount: s.acceptedCount,
+    rejectedCount: s.rejectedCount,
+    errorCount: s.errorCount,
+    conflictCount: s.conflictCount,
+    committedCount: s.committedCount,
+    dirtyRowCount: s.dirtyRowCount,
+    isDirty: s.isDirty,
+    changes: s.changes,
+    proposals: s.proposals,
+    errors: s.errors,
+    conflicts: s.conflicts,
+    checkpoints: s.checkpoints,
+    branches: s.branches,
   };
 
-  function emitReplace(source: DataReplaceSource, data: ReadonlyArray<unknown>, pageIndex?: number): void {
+  function emitReplace(
+    source: DataReplaceSource,
+    data: ReadonlyArray<unknown>,
+    pageIndex?: number
+  ): void {
     generation++;
     dataEvents.emit('data:replace', {
       source,
@@ -106,9 +121,16 @@ export function createGridEngineBridge(cfg: CreateGridEngineBridgeOptions): Grid
       canRedo: engine.store.canRedo.peek(),
     });
     if (!isDestroyed()) {
-      prevPatchKeys = untracked(() => refreshChangedEngineCells(
-        engine, store, mutations.coords, list, prevPatchKeys, accessor.columnBindings.hasGetters
-      ));
+      prevPatchKeys = untracked(() =>
+        refreshChangedEngineCells(
+          engine,
+          store,
+          mutations.coords,
+          list,
+          prevPatchKeys,
+          accessor.columnBindings.hasGetters
+        )
+      );
     }
   });
 

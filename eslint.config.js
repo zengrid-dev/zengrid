@@ -7,7 +7,7 @@ module.exports = [
     ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**'],
   },
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', 'packages/react/**/*.tsx'],
     languageOptions: {
       parser: tsParser,
       parserOptions: {
@@ -28,7 +28,7 @@ module.exports = [
     },
   },
   {
-    files: ['**/*.spec.ts', '**/__tests__/**/*.ts'],
+    files: ['**/*.spec.ts', 'packages/react/**/*.spec.tsx', '**/__tests__/**/*.ts'],
     rules: {
       'max-lines': 'off',
     },

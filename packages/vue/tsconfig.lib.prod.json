@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.lib.json",
+  "compilerOptions": {
+    "declarationMap": false,
+    "inlineSources": true,
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "@zengrid/core": [
+        "../core/dist/index.d.ts"
+      ],
+      "@zengrid/shared": [
+        "../shared/dist/index.d.ts"
+      ],
+      "@zengrid/engine": [
+        "../engine/dist/index.d.ts"
+      ]
+    }
+  }
+}

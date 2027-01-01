@@ -1,0 +1,61 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "vue",
+  "sourceRoot": "packages/vue/src",
+  "projectType": "library",
+  "tags": ["type:lib", "scope:vue"],
+  "targets": {
+    "build": {
+      "executor": "@nx/rollup:rollup",
+      "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
+      "options": {
+        "outputPath": "dist/vue",
+        "tsConfig": "packages/vue/tsconfig.lib.prod.json",
+        "main": "packages/vue/src/index.ts",
+        "generateExportsField": true,
+        "format": ["cjs", "esm"],
+        "sourceMap": true,
+        "assets": [
+          {
+            "glob": "packages/vue/*.md",
+            "input": ".",
+            "output": "."
+          }
+        ],
+        "compiler": "tsc",
+        "external": ["vue", "@zengrid/core"]
+      }
+    },
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
+      "options": {
+        "jestConfig": "packages/vue/jest.config.ts"
+      },
+      "configurations": {
+        "ci": {
+          "ci": true,
+          "codeCoverage": true
+        }
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc -p packages/vue/tsconfig.lib.json --noEmit",
+        "cwd": "{workspaceRoot}"
+      }
+    },
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    },
+    "verify-package": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node --test packages/vue/contracts/package.test.mjs"
+      }
+    }
+  }
+}

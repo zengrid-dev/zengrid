@@ -1,3 +1,4 @@
+import { layoutViewportTop } from '../plugins/dom/viewport-insets';
 import { installFilterUI } from './grid-setup-extras';
 import type { GridOptions } from '../types';
 import type { GridEngineBridge } from './engine-bridge.types';
@@ -29,6 +30,22 @@ export function applyGridOptionUpdates(
   if (changed.has('rowCount') && typeof change.currentOptions.rowCount === 'number') {
     engineBridge.syncRowCount(change.currentOptions.rowCount);
   }
+  if (changed.has('getRowId') || changed.has('getRowVersion'))
+    engineBridge.mutations.invalidateCoords();
+  if (
+    changed.has('editing') &&
+    ctx.store.hasAction('editing:reconfigure') &&
+    (['editType', 'invalidEditMode', 'singleClick', 'stopEditingWhenCellsLoseFocus'] as const).some(
+      (key) => current.editing?.[key] !== change.previousOptions.editing?.[key]
+    )
+  ) {
+    ctx.store.exec('editing:reconfigure');
+  }
+  if (changed.has('pagination') && ctx.store.hasAction('pagination:setPageSize')) {
+    const size = current.pagination?.pageSize;
+    if (size && size !== change.previousOptions.pagination?.pageSize)
+      ctx.store.exec('pagination:setPageSize', size);
+  }
   const hasModel = ctx.gridApi.getMethod('column', 'getModel')?.();
   if (replaceColumns && !ctx.pluginHost.has('filter-ui') && current.columns?.length) {
     installFilterUI(ctx, {
@@ -39,6 +56,7 @@ export function applyGridOptionUpdates(
       ctx.store.exec('filterUI:attach', ctx.container, ctx.events);
     }
   }
+  if (changed.has('colWidth') && !replaceColumns && hasModel) ctx.store.exec('column:setup');
   if (
     replaceColumns &&
     (hasModel || (current.columns?.length && ctx.gridApi.getMethod('lifecycle', 'isRendered')?.()))
@@ -53,10 +71,34 @@ export function applyGridOptionUpdates(
     ) {
       ctx.store.exec('rendering:syncAfterPipeline');
     }
-    if (!changed.has('headerHeight') && !changed.has('rowCount')) return;
+    if (change.changedKeys.every((key) => key === 'columns' || key === 'colCount')) return;
+  }
+  if (
+    change.changedKeys.some(
+      (key) =>
+        [
+          'rowHeight',
+          'rowHeightMode',
+          'rowHeightConfig',
+          'overscanRows',
+          'overscanCols',
+          'cellOverflow',
+          'enableCellPooling',
+          'spanProvider',
+          'rowStyleProvider',
+          'cellStyleProvider',
+          'fullWidthProvider',
+        ].includes(key) ||
+        (key === 'colWidth' && !hasModel)
+    ) &&
+    ctx.store.hasAction('rendering:reconfigure')
+  ) {
+    ctx.store.exec('rendering:reconfigure');
   }
   if (changed.has('headerHeight') && ctx.store.hasAction('header:refresh')) {
     ctx.store.exec('header:refresh');
+    const viewport = ctx.store.get('dom.viewport') as HTMLElement | null;
+    if (viewport) layoutViewportTop(viewport);
   }
   if (
     (changed.has('columns') || changed.has('colWidth')) &&

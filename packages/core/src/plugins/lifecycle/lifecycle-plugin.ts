@@ -1,3 +1,4 @@
+import { bindHeaderCheckbox, bindSelection, renderViewport } from './viewport';
 import { bindColumnInteractions } from './column-interactions';
 import type { GridPlugin, PluginDisposable, GridStore, GridApi } from '../../reactive/types';
 import type { GridOptions, GridState } from '../../types';
@@ -23,7 +24,11 @@ export function isAdditiveHeaderSortInteraction(event: HeaderSortInteraction): b
     return event.additive;
   }
 
-  return !!(event.nativeEvent?.shiftKey || event.nativeEvent?.ctrlKey || event.nativeEvent?.metaKey);
+  return !!(
+    event.nativeEvent?.shiftKey ||
+    event.nativeEvent?.ctrlKey ||
+    event.nativeEvent?.metaKey
+  );
 }
 
 export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin {
@@ -32,13 +37,15 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
     phase: 250,
     dependencies: ['core', 'dom', 'rendering'],
     setup(store: GridStore, api: GridApi): PluginDisposable {
-      const { options, state, container, events, getDataAccessor, setColumnModel } = opts;
+      const { options, container, events, setColumnModel } = opts;
       const eventUnsubs: Array<() => void> = [];
       let rendered = false;
 
       store.action(
         'lifecycle:render',
         () => {
+          const start = performance.now();
+          events.emit('render:start', { timestamp: start });
           if (!rendered) {
             const containerWidth = container.clientWidth;
             const containerHeight = container.clientHeight;
@@ -63,39 +70,14 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
             // Attach scroll + resize
             const scrollContainer = store.get('dom.scrollContainer') as HTMLElement | null;
             if (scrollContainer) {
-              if (store.hasAction('scroll:attach'))
-                store.exec('scroll:attach', scrollContainer);
-              if (store.hasAction('resize:attach'))
+              if (store.hasAction('scroll:attach')) store.exec('scroll:attach', scrollContainer);
+              if (options.autoResize !== false && store.hasAction('resize:attach'))
                 store.exec('resize:attach', scrollContainer, containerWidth, containerHeight);
             }
 
             bindColumnInteractions(store, api, opts);
 
-            // Selection
-            if (store.hasAction('selection:attach') && scrollContainer) {
-              store.exec('selection:attach', {
-                container: scrollContainer,
-                selectionType: options.selectionType ?? 'cell',
-                enableMultiSelection: !!options.enableMultiSelection,
-                rowCount: () => options.rowCount,
-                getDataValue: (row: number, col: number) => getDataAccessor()?.getValue(row, col),
-                getViewIndices: () => store.get('rows.viewIndices') as number[] | undefined,
-                onCellClick: options.onCellClick,
-                onCellDoubleClick: options.onCellDoubleClick,
-                onCellContextMenu: options.onCellContextMenu,
-              });
-
-              // Sync selection state
-              eventUnsubs.push(
-                events.on('selection:change', (payload: any) => {
-                  state.selection = payload.ranges ?? [];
-                  opts.setSelectionChecker?.(payload.isSelected ?? null);
-                  if (options.onSelectionChange) options.onSelectionChange(state.selection);
-                  store.exec('rendering:refreshSelectionClasses');
-                  store.exec('lifecycle:updateHeaderCheckbox');
-                })
-              );
-            }
+            if (scrollContainer) bindSelection(store, api, opts, scrollContainer, eventUnsubs);
 
             // Sort header click handler
             eventUnsubs.push(
@@ -104,7 +86,8 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
                 let dataCol = event.columnIndex;
                 if (columnModel) {
                   const orderedColumns = columnModel.getVisibleColumnsInOrder();
-                  if (orderedColumns[event.columnIndex]) dataCol = orderedColumns[event.columnIndex].dataIndex;
+                  if (orderedColumns[event.columnIndex])
+                    dataCol = orderedColumns[event.columnIndex].dataIndex;
                 }
                 store.exec('sort:toggle', dataCol, isAdditiveHeaderSortInteraction(event));
                 syncAfterPipeline();
@@ -115,7 +98,8 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
             eventUnsubs.push(
               events.on('header:checkbox:change', (event: any) => {
                 if (!store.hasAction('selection:clear')) return;
-                if (event.action === 'select-all') store.exec('selection:selectAll', options.rowCount);
+                if (event.action === 'select-all')
+                  store.exec('selection:selectAll', options.rowCount);
                 else store.exec('selection:clear');
               })
             );
@@ -163,44 +147,26 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
             rendered = true;
           }
 
-          // Render visible cells
-          store.exec('rendering:updateCanvasSize');
-          store.exec('rendering:renderCells', state.scrollPosition.top, state.scrollPosition.left);
-
-          // Auto-fit columns on load
-          if (options.columnResize?.autoFitOnLoad) {
-            store.exec('column:autoFitAll');
-          }
-
-          // Update viewport range
-          const renderingApi = api.getMethod('rendering', 'getVisibleRange');
-          if (store.hasAction('viewport:updateRange') && renderingApi) {
-            const initialRange = renderingApi();
-            if (initialRange) store.exec('viewport:updateRange', initialRange);
-          }
-
-          // Update pagination
-          if (store.hasAction('pagination:update')) {
-            store.exec('pagination:update');
-          }
-
-          const ensureDataRange = api.getMethod('data', 'ensureVisibleRange');
-          if (ensureDataRange) {
-            void ensureDataRange('initial');
-          }
+          renderViewport(store, api, opts);
+          const timestamp = performance.now();
+          events.emit('render:end', { timestamp, duration: timestamp - start });
         },
         'lifecycle'
       );
 
-      store.action('lifecycle:bindColumns', () => {
-        const model = api.getMethod('column', 'getModel')?.();
-        if (!rendered || !model || opts.getColumnModel()) return;
-        setColumnModel(model);
-        store.exec('dom:createHeaderContainer');
-        store.exec('rendering:clearCache');
-        store.exec('rendering:updateScroller');
-        bindColumnInteractions(store, api, opts);
-      }, 'lifecycle');
+      store.action(
+        'lifecycle:bindColumns',
+        () => {
+          const model = api.getMethod('column', 'getModel')?.();
+          if (!rendered || !model || opts.getColumnModel()) return;
+          setColumnModel(model);
+          store.exec('dom:createHeaderContainer');
+          store.exec('rendering:clearCache');
+          store.exec('rendering:updateScroller');
+          bindColumnInteractions(store, api, opts);
+        },
+        'lifecycle'
+      );
 
       // Delegate to the single shared viewport-sync implementation in the
       // rendering plugin so sort, pagination, and init stay in lockstep.
@@ -208,33 +174,9 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
         store.exec('rendering:syncAfterPipeline');
       }
 
-      store.action(
-        'lifecycle:syncAfterPipeline',
-        () => syncAfterPipeline(),
-        'lifecycle'
-      );
+      store.action('lifecycle:syncAfterPipeline', () => syncAfterPipeline(), 'lifecycle');
 
-      store.action(
-        'lifecycle:updateHeaderCheckbox',
-        () => {
-          const checkbox = container.querySelector('.zg-header-checkbox-input') as HTMLInputElement | null;
-          if (!checkbox) return;
-          if (options.selectionType && options.selectionType !== 'row') {
-            checkbox.indeterminate = false;
-            checkbox.checked = false;
-            return;
-          }
-          const rowCount = options.rowCount;
-          const hasSelection = state.selection.length > 0;
-          const hasFullRange = state.selection.some(
-            (range) => range.startRow <= 0 && range.endRow >= rowCount - 1
-          );
-          checkbox.checked = hasFullRange;
-          checkbox.indeterminate = hasSelection && !hasFullRange;
-        },
-        'lifecycle'
-      );
-
+      bindHeaderCheckbox(store, opts);
       api.register('lifecycle', {
         render: () => store.exec('lifecycle:render'),
         syncAfterPipeline: () => store.exec('lifecycle:syncAfterPipeline'),

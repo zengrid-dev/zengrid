@@ -71,6 +71,12 @@ export function createSlimContext(container: HTMLElement, options: GridOptions):
   });
   ctx.engineBridge = engineBridge;
   ctx.dataEvents = engineBridge.dataEvents;
+  ctx._cleanup?.push(
+    engineBridge.dataEvents.on('data:replace', ({ source, rowCount, colCount }) => {
+      if (source === 'setData' || source === 'infiniteScroll')
+        events.emit('data:load', { rowCount, colCount });
+    })
+  );
 
   return ctx;
 }

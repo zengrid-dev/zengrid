@@ -9,6 +9,13 @@ High-performance TypeScript data grid for modern web applications.
 
 ZenGrid is designed for spreadsheet-like UX at scale, with a focus on fast rendering, predictable behavior, and clean extension points.
 
+## ZenGrid 1.7 preview
+
+The `release-1.7` branch includes the [release notes](CHANGELOG.md),
+[verified installation guides](https://zengrid.dev/guides/framework-installation/) and
+[editable examples](https://zengrid.dev/guides/release-1-7/). The npm commands
+below install the published version.
+
 ## Why ZenGrid
 
 - Virtual scrolling and cell pooling tuned for large datasets
@@ -22,8 +29,11 @@ ZenGrid is designed for spreadsheet-like UX at scale, with a focus on fast rende
 | Package | Description |
 | --- | --- |
 | `@zengrid/core` | Main data grid engine, rendering pipeline, plugins, theming |
+| `@zengrid/engine` | Data model, validation, patches and transaction history |
 | `@zengrid/shared` | Shared algorithms and data structures used by the grid |
 | `@zengrid/angular` | Angular wrapper and integration utilities |
+| `@zengrid/react` | React components and hooks |
+| [`@zengrid/vue`](packages/vue/README.md) | Vue 3.5+ components, slots and composables |
 
 ## Install `@zengrid/core`
 
@@ -97,6 +107,9 @@ pnpm demo
 
 # Run Angular demo
 pnpm demo:angular
+
+# Run Vue demo
+pnpm demo:vue
 ```
 
 ### Demo with Mock Backend
@@ -115,11 +128,14 @@ zengrid/
 ├── apps/
 │   ├── demo/                # Main demo app (Vite)
 │   ├── angular-demo/        # Angular demo application
+│   ├── vue-demo/            # Vue demo application
 │   └── demo-ds-algorithms/  # Algorithms/data-structure demos
 ├── packages/
 │   ├── core/                # @zengrid/core
 │   ├── shared/              # @zengrid/shared
-│   └── angular/             # @zengrid/angular
+│   ├── angular/             # @zengrid/angular
+│   ├── react/               # @zengrid/react
+│   └── vue/                 # @zengrid/vue
 ├── docs/                    # Generated docs, reports, decisions
 ├── QUICK_START.md
 └── ARCHITECTURE_ROADMAP.md

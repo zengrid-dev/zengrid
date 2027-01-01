@@ -1,3 +1,4 @@
+import { prepareRowWrite } from '../../data/data-accessor/row-snapshot';
 import type { RowId } from '@zengrid/engine';
 import type { GridCoordinateResolver } from '../../grid/mutation-contract.types';
 
@@ -30,6 +31,8 @@ export function replayArrayPatches(
       if (index < 0 || coords.resolveField(index) !== p.field) continue;
       slot = coords.columnBindings.slot(index);
     }
-    if (slot !== null) data[row][slot] = direction === 'undo' ? p.oldValue : p.newValue;
+    if (slot === null || Object.isFrozen(data[row])) continue;
+    prepareRowWrite(data, row);
+    data[row][slot] = direction === 'undo' ? p.oldValue : p.newValue;
   }
 }

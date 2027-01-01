@@ -59,9 +59,11 @@ export function createRowsApi(
   }
 
   function getViewIndices(): number[] | null {
-    const view = ctx.store.get('rows.viewIndices') as number[] | undefined;
+    // A renderer can ask for the source index during the phase-30 repaint.
+    // Read the completed pipeline projection just as the positioner does.
+    const view = ctx.store.getUnphased('rows.viewIndices') as number[] | undefined;
     // Sparse backend pages use absolute coordinates. No dense identity map is allocated.
-    if (!view?.length && !ctx.store.get('rows.count') && (getDataAccessor()?.rowCount ?? 0) > 0) return null;
+    if (!view?.length && !ctx.store.getUnphased('rows.count') && (getDataAccessor()?.rowCount ?? 0) > 0) return null;
     return view ?? null;
   }
 

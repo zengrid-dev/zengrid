@@ -1,0 +1,49 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "vue-demo",
+  "sourceRoot": "apps/vue-demo/src",
+  "projectType": "application",
+  "tags": ["type:app", "scope:vue"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "command": "vite build",
+        "cwd": "apps/vue-demo"
+      },
+      "dependsOn": ["^build"]
+    },
+    "serve": {
+      "dependsOn": ["^build"],
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "vite",
+        "cwd": "apps/vue-demo"
+      }
+    },
+    "preview": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "vite preview",
+        "cwd": "apps/vue-demo"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm exec vue-tsc --noEmit",
+        "cwd": "apps/vue-demo"
+      },
+      "dependsOn": ["^build"]
+    },
+    "e2e": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "pnpm exec playwright test --config apps/vue-demo/playwright.config.ts"
+      }
+    }
+  }
+}

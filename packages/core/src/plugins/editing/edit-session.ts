@@ -1,3 +1,5 @@
+import { prepareRowWrite } from '../../data/data-accessor/row-snapshot';
+import { canCommitDraft } from './array-writes';
 import { encodeRowKey } from '@zengrid/engine';
 import type { CellRef, ColumnDef, GridOptions, GridState } from '../../types';
 import type { GridStore } from '../../reactive/types';
@@ -108,6 +110,7 @@ export function createEditSession(
     const rowId = coords?.resolveRowId(source);
     if (mutations && rowId == null) return modes;
     const staged = opts.isStagedMode?.() ?? options.dataMode === 'backend';
+    if (!active && !staged) prepareRowWrite(state.data, source);
     const target = state.data[source];
     const draft =
       edits.length > 1 && Array.isArray(target)
@@ -128,7 +131,7 @@ export function createEditSession(
         columns: options.columns,
         oldValue,
         sourceRow: source,
-        staged: false,
+        staged: staged && draft === target,
         bindings: coords?.columnBindings,
         resolveField: coords ? (c) => coords.resolveField(c) : undefined,
       });
@@ -142,6 +145,7 @@ export function createEditSession(
     }
     if (!writes.size) return modes;
     const changes = Array.from(writes.values());
+    if (!staged && !canCommitDraft(target, draft, changes)) return modes.fill('skip');
     const batch = mutations
       ? toEngineMutations(changes, source, rowId ?? null, mutations)
       : undefined;
@@ -168,6 +172,8 @@ export function createEditSession(
   return {
     begin(row: number) {
       active = capture(row);
+      prepareRowWrite(state.data, active.source);
+      active.raw = state.data[active.source];
     },
     end() {
       active = undefined;

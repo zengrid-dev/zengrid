@@ -1,0 +1,41 @@
+{
+  "name": "@zengrid/vue",
+  "version": "1.7.0",
+  "description": "Vue wrapper for ZenGrid high-performance data grid",
+  "keywords": [
+    "vue",
+    "grid",
+    "data-grid",
+    "spreadsheet",
+    "virtual-scroll"
+  ],
+  "author": "ZenGrid Team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zengrid-dev/zengrid.git",
+    "directory": "packages/vue"
+  },
+  "bugs": {
+    "url": "https://github.com/zengrid-dev/zengrid/issues"
+  },
+  "homepage": "https://github.com/zengrid-dev/zengrid#readme",
+  "main": "./index.cjs.js",
+  "module": "./index.esm.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.esm.js",
+      "require": "./index.cjs.js"
+    }
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0",
+    "@zengrid/core": ">=1.7.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false
+}

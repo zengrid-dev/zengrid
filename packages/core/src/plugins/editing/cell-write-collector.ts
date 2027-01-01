@@ -1,3 +1,5 @@
+import { copyEditRow, writableSlot } from './array-writes';
+export { copyEditRow } from './array-writes';
 import type { ColumnDef } from '../../types';
 import type { GridMutationService } from '../../grid/mutation-contract.types';
 export { toEngineMutations } from './engine-writes';
@@ -32,18 +34,6 @@ export interface CollectCellWritesResult {
   commitToArray(): void;
 }
 
-/** Preserve array length and caller-private data without walking huge gaps. */
-export function copyEditRow(row: unknown[], mapped?: readonly number[]): unknown[] {
-  if (!mapped || row.length <= mapped.length * 2) return row.slice();
-  const copy: unknown[] = [];
-  copy.length = row.length;
-  for (const key of Object.keys(row)) {
-    const i = Number(key);
-    if (Number.isInteger(i) && i >= 0 && i < row.length && String(i) === key) copy[i] = row[i];
-  }
-  return copy;
-}
-
 function fieldForCol(
   col: number,
   columns: readonly ColumnDef[] | undefined,
@@ -65,7 +55,8 @@ export function collectCellWrites(params: CollectCellWritesParams): CollectCellW
   const isArray = Array.isArray(rowData);
   const bindings = params.bindings;
   const sourceSlot = bindings ? bindings.slot(dataCol) : dataCol;
-  if (sourceSlot === null) return { mode: 'skip', writes: [], commitToArray: () => {} };
+  if (sourceSlot === null || (isArray && !staged && !writableSlot(rowData, sourceSlot)))
+    return { mode: 'skip', writes: [], commitToArray: () => {} };
   const primaryField = fieldForCol(dataCol, columns, resolveField);
   if (isArray && !column?.valueSetter) {
     return {
@@ -185,6 +176,9 @@ export function collectCellWrites(params: CollectCellWritesParams): CollectCellW
     }
   }
 
+  if (isArray && !staged && writes.some((w) => !writableSlot(rowData, w.slot ?? w.dataCol))) {
+    return { mode: 'skip', writes: [], commitToArray: () => {} };
+  }
   return {
     mode,
     writes,

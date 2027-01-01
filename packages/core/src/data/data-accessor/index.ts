@@ -9,3 +9,5 @@ export { ColumnStoreAccessor, createColumnStoreAccessor } from './column-store-a
 export { ArrayAccessor, createArrayAccessor } from './array-accessor';
 export { EngineDataAccessor, createEngineDataAccessor } from './engine-data-accessor';
 export type { EngineDataAccessorOptions, GridRowInput } from './engine-data-accessor';
+
+export { createRowSnapshot } from './row-snapshot';

@@ -41,7 +41,7 @@ export abstract class ZenGridEventsDirective {
   readonly filterChange = output<GridEvents['filter:change']>();
   readonly filterBeforeFilter = output<GridEvents['filter:beforeFilter']>();
   readonly filterAfterFilter = output<GridEvents['filter:afterFilter']>();
-  readonly filterExport = output<GridEvents['filter:export']>();
+  readonly filterExport: OutputEmitterRef<GridEvents['filter:export']> = output<GridEvents['filter:export']>();
   readonly filterStart = output<GridEvents['filter:start']>();
   readonly filterEnd = output<GridEvents['filter:end']>();
   readonly filterError = output<GridEvents['filter:error']>();

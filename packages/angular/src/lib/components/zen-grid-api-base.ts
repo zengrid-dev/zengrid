@@ -1,3 +1,4 @@
+import { gridAdapter } from '@zengrid/core';
 import { Directive } from '@angular/core';
 import type {
   CellRef,
@@ -74,7 +75,7 @@ export abstract class ZenGridApiBaseDirective extends ZenGridEventsDirective {
   setData(data: any[][]): void {
     if (this.getResolvedDataMode() === 'frontend' && this.grid) {
       this.pendingModelDataSync = data;
-      this.grid.setData(data);
+      gridAdapter.replaceGridRows(this.grid, data);
       this.signalCtrl.syncFromGrid(this.grid);
     }
     this.applyModelData(data);

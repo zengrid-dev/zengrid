@@ -1,142 +1,104 @@
+import { GridPortals, PortalOutlet } from './portals';
+import { getEffectiveColumns } from './options';
+import { applyModels } from './models';
 import {
   forwardRef,
+  type ForwardRefExoticComponent,
+  type RefAttributes,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
+  useReducer,
   useRef,
   useState,
 } from 'react';
-import { Zengrid } from '@zengrid/core';
-import type { GridEvents } from '@zengrid/core';
-import { EVENT_PROP_MAP } from './event-map';
-import {
-  buildGridOptions,
-  getEffectiveColumns,
-  isFrontendMode,
-  OPTION_PROP_KEYS,
-  snapshotSyncOptions,
-} from './options';
-import {
-  buildPluginRefMap,
-  installMissingPlugins,
-  requiresPluginRemount,
-  syncGridProps,
-  type SyncedState,
-} from './sync';
+import type { Zengrid } from '@zengrid/core';
+import { createGrid, needsReplacement, preserve, type Mounted } from './lifecycle';
+import { syncGridProps } from './sync';
 import type { ZenGridProps } from './types';
 
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const useLayout = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const classes = (value?: string) => value?.split(/\s+/).filter(Boolean) ?? [];
 
-/**
- * React wrapper around the core `Zengrid` class.
- *
- * - Mounts the grid onto an internal div (ref) after the component mounts.
- * - Installs plugins BEFORE `setData` (frontend mode only) and `render`.
- * - Appends new plugins in-place; performs a lifecycle-safe remount when a
- *   plugin is removed or replaced (core `PluginHost` has no unregister API),
- *   preserving the latest props/data refs and cleaning up stale listeners.
- * - Re-applies changed props (including `undefined` resets) on re-render.
- * - Destroys the grid on unmount (`destroy()` clears all event listeners).
- */
-export const ZenGrid = forwardRef<Zengrid | null, ZenGridProps>(function ZenGrid(props, ref) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const gridRef = useRef<Zengrid | null>(null);
-  const [grid, setGrid] = useState<Zengrid | null>(null);
-  const [pluginEpoch, setPluginEpoch] = useState(0);
+// Keep the emitted declaration on public imports, even when Core is linked locally.
+type Component = ForwardRefExoticComponent<ZenGridProps & RefAttributes<Zengrid | null>>;
+export const ZenGrid: Component = forwardRef<Zengrid | null, ZenGridProps>(function ZenGrid(input, ref) {
+  const [portals] = useState(() => new GridPortals());
+  const definitions = getEffectiveColumns(input);
+  const components = input.components;
+  const columns = useMemo(
+    () =>
+      components
+        ? definitions?.map((def) => portals.column(def, components[def.field]))
+        : definitions,
+    [components, definitions, portals]
+  );
+  const defaultData = useRef(input.defaultData);
+  const props = { ...input, columns, defaultData: defaultData.current };
+  const [, reconcile] = useReducer((v: number) => v + 1, 0);
+  const [models] = useState(() => ({ applying: false, reconcile }));
+  const container = useRef<HTMLDivElement>(null);
+  const initialClass = useRef(props.className);
+  const previousClass = useRef(props.className);
+  const latest = useRef(props);
+  const mounted = useRef<Mounted | null>(null);
+  const [revision, setRevision] = useState(0);
 
-  // Latest props, read synchronously by once-subscribed event handlers & remounts.
-  const latestPropsRef = useRef(props);
-  useIsomorphicLayoutEffect(() => {
-    latestPropsRef.current = props;
+  useLayout(
+    () => () => {
+      const previous = mounted.current;
+      mounted.current = null;
+      previous?.dispose();
+    },
+    []
+  );
+
+  useLayout(() => {
+    latest.current = props;
+    const host = container.current!;
+    if (previousClass.current !== props.className) {
+      host.classList.remove(...classes(previousClass.current));
+      host.classList.add(...classes(props.className));
+      previousClass.current = props.className;
+    }
+    const connect = (grid: Zengrid) => portals.connect(grid, () => latest.current.components);
+    models.applying = true;
+    try {
+      const previous = mounted.current;
+      if (!previous) {
+        mounted.current = createGrid(host, latest, models, connect);
+      } else if (needsReplacement(previous.synced, props)) {
+        const saved = preserve(previous, props);
+        mounted.current = null;
+        previous.dispose();
+        mounted.current = createGrid(host, latest, models, connect, saved);
+        setRevision((value) => value + 1);
+      } else {
+        previous.extensions.update(props.extensions);
+        previous.synced = syncGridProps(previous.grid, previous.synced, props);
+        applyModels(previous.grid, props);
+      }
+    } finally {
+      models.applying = false;
+    }
   });
 
-  // What was last pushed into the grid instance (null until mounted).
-  const syncedRef = useRef<SyncedState | null>(null);
+  useImperativeHandle(ref, () => mounted.current!.grid, [revision]);
 
-  useImperativeHandle<Zengrid | null, Zengrid | null>(ref, () => grid, [grid]);
-
-  // Mount/unmount (+ lifecycle-safe remount on plugin removal/replacement).
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const initialProps = latestPropsRef.current;
-    const instance = new Zengrid(container, {
-      ...buildGridOptions(initialProps),
-      // Wrapper drives lifecycle (plugins -> setData -> render).
-      autoRender: false,
-    });
-
-    for (const [event, propName] of Object.entries(EVENT_PROP_MAP)) {
-      const handler = (payload: unknown) => {
-        const callback = latestPropsRef.current[propName as keyof ZenGridProps];
-        if (typeof callback === 'function') {
-          (callback as (payload: unknown) => void)(payload);
-        }
-      };
-      instance.on(event as keyof GridEvents, handler);
-    }
-
-    const initialPlugins = initialProps.plugins ?? [];
-    installMissingPlugins(instance, initialPlugins);
-
-    if (isFrontendMode(initialProps) && Array.isArray(initialProps.data)) {
-      instance.setData(initialProps.data);
-    }
-
-    instance.render();
-
-    gridRef.current = instance;
-    syncedRef.current = {
-      data: initialProps.data,
-      columns: getEffectiveColumns(initialProps),
-      options: snapshotSyncOptions(initialProps),
-      pluginRefs: buildPluginRefMap(initialPlugins),
-    };
-    setGrid(instance);
-
-    return () => {
-      instance.destroy();
-      gridRef.current = null;
-      syncedRef.current = null;
-      setGrid(null);
-    };
-  }, [pluginEpoch]);
-
-  // Re-render sync: explicit dependency list skips className/style/callback churn.
-  const syncDeps: unknown[] = [
-    props.data,
-    props.columns,
-    props.rowCount,
-    props.colCount,
-    props.rowHeight,
-    props.colWidth,
-    props.options,
-    props.plugins,
-    ...OPTION_PROP_KEYS.map((key) => props[key]),
-  ];
-
-  useEffect(() => {
-    const instance = gridRef.current;
-    const synced = syncedRef.current;
-    if (!instance || !synced) return;
-
-    const currentProps = latestPropsRef.current;
-    const nextPlugins = currentProps.plugins ?? [];
-    if (requiresPluginRemount(synced.pluginRefs, nextPlugins)) {
-      setPluginEpoch((epoch) => epoch + 1);
-      return;
-    }
-
-    syncedRef.current = syncGridProps(instance, synced, currentProps);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, syncDeps);
-
+  const aria = Object.fromEntries(Object.entries(props).filter(([key]) => key.startsWith('aria-')));
   return (
-    <div
-      ref={containerRef}
-      className={props.className}
-      style={{ width: '100%', height: '100%', ...props.style }}
-    />
+    <>
+      <div
+        ref={container}
+        className={initialClass.current}
+        role={(props.enableA11y ?? props.options?.enableA11y) === false ? undefined : 'grid'}
+        {...aria}
+        style={{ width: '100%', height: '100%', ...props.style }}
+      >
+        {props.overlay}
+      </div>
+      <PortalOutlet host={portals} />
+    </>
   );
 });

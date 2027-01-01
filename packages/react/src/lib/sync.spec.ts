@@ -16,6 +16,7 @@ function makeMockGrid() {
   const calls: string[] = [];
 
   const grid = {
+    getGridApi: () => ({ getMethod: () => undefined }),
     getPluginHost: () => ({
       has: (name: string) => installed.has(name),
     }),

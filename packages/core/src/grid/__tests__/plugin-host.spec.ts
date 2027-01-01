@@ -275,3 +275,33 @@ describe('PluginHost', () => {
     });
   });
 });
+
+it('removes namespaces and owned store entries after setup failure so a retry succeeds', () => {
+  const dispose = jest.fn();
+  const broken = makePlugin({name:'failed', dispose, setup(store, api) {
+    store.extend('failed.flag',true,'failed',0);
+    api.register('failedApi',{read: () => true});
+    throw new Error('rejected');
+  }});
+  expect(() => host.use(broken)).toThrow('rejected');
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(host.has('failed')).toBe(false);
+  expect(api.getMethod('failedApi','read')).toBeUndefined();
+  host.use({...broken,setup(store, api) {
+    store.extend('failed.flag',true,'failed',0);
+    api.register('failedApi',{read: () => true});
+  }});
+  host.destroy();
+});
+
+it('runs the remaining teardowns after a plugin cleanup fails', () => {
+  const dispose = jest.fn(), release = jest.fn();
+  const plugin = makePlugin({name:'error', dispose, setup: () => ({
+    teardown: [() => { throw new Error('cleanup'); }, release],
+  })});
+  host.use(plugin);
+  expect(() => host.remove(plugin)).toThrow('cleanup');
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(host.has(plugin.name)).toBe(false);
+});

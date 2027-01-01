@@ -18,9 +18,31 @@ import { SemanticUndoRedo } from './undo-redo';
 /** Single mutation pipeline for human edits, paste, autofill, import, rules, and AI proposals. */
 export class TransactionLog<TRow extends DataRow = DataRow> {
   readonly events = new EventEmitter<EngineEvents>();
-  readonly undoRedo = new SemanticUndoRedo();
-  readonly branchDag = new BranchDagManager();
-  private readonly commitTracker = new CommitTracker();
+  private history = new SemanticUndoRedo();
+  private branches = new BranchDagManager();
+  private commitTracker = new CommitTracker();
+  private disposed = false;
+  private transferred = false;
+
+  get undoRedo(): SemanticUndoRedo { return this.history; }
+  get branchDag(): BranchDagManager { return this.branches; }
+
+  /** Move a disposed view's session into a fresh engine with the same schema and overlay.
+   * Event listeners, the data plane and all grid closures stay with their original owner.
+   */
+  resumeHistory(previous: TransactionLog<TRow>): void {
+    if (!previous.disposed || previous.transferred || this.disposed || this.revision !== 0) {
+      throw new Error('Expected a disposed source and a fresh transaction log');
+    }
+    [this.history, previous.history] = [previous.history, this.history];
+    [this.branches, previous.branches] = [previous.branches, this.branches];
+    [this.commitTracker, previous.commitTracker] = [previous.commitTracker, this.commitTracker];
+    previous.transferred = true;
+    this.revision = previous.revision;
+    this.batchSeq = previous.batchSeq;
+    this.lastBatchId = previous.lastBatchId;
+    this.events.emit('change', { revision: this.revision });
+  }
   private readonly validationRules: ValidationRuleIR[] = [];
   private batchSeq = 0;
   private lastBatchId: string | null = null;
@@ -164,5 +186,5 @@ export class TransactionLog<TRow extends DataRow = DataRow> {
     return exportAuditLog(this.undoRedo.history(), this.schema, options, this.overlay, this.branchDag.activeBranchId);
   }
 
-  dispose(): void { this.events.removeAllListeners(); }
+  dispose(): void { this.disposed = true; this.events.removeAllListeners(); }
 }

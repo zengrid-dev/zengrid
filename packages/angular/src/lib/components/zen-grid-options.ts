@@ -1,6 +1,17 @@
 import type { GridOptions } from '@zengrid/core';
 
 export const DIFFED_OPTION_KEYS = [
+  'theme',
+  'undoRedo',
+  'spanProvider',
+  'pinProvider',
+  'rowStyleProvider',
+  'cellStyleProvider',
+  'colPinProvider',
+  'colGroupProvider',
+  'fullWidthProvider',
+  'getRowId',
+  'getRowVersion',
   'rowHeight',
   'colWidth',
   'selectionType',

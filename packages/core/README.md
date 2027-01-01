@@ -1,58 +1,39 @@
 # @zengrid/core
 
-High-performance data grid library for web applications.
+ZenGrid 1.7.0 for JavaScript and TypeScript. This release uses Shared 1.4.0 and Engine 0.1.0.
+The commands target the release registry once published.
 
-## Features
-
-- 🚀 **Virtual Scrolling** - Handle millions of rows with 60 FPS performance
-- ⌨️ **Full Keyboard Navigation** - Excel-like keyboard shortcuts
-- 📱 **Touch Support** - Mobile-friendly gestures
-- ♿ **Accessibility** - WCAG 2.1 AA compliant
-- 🌍 **i18n & RTL** - Full internationalization support
-- 📋 **Copy/Paste** - Native clipboard integration
-- 🎨 **Customizable** - Flexible styling and theming
-- 🔎 **Quick Filter** - Global search across columns
-- 💾 **Column State Persistence** - Save/restore widths and order
-- 📤 **CSV Export** - Export visible, filtered, or selected rows
-
-## Installation
-
-```bash
-npm install @zengrid/core
+```sh
+npm install --save-exact @zengrid/core@1.7.0
+# or
+pnpm add --save-exact @zengrid/core@1.7.0
 ```
 
-## Quick Start
+Add `<div id="orders" style="height:320px"></div>` to the page. In a browser module with CSS bundling use
 
-```typescript
-import { Zengrid } from '@zengrid/core';
-import '@zengrid/core/styles.css';
+```js
+import { Zengrid, createGridExtensions } from '@zengrid/core'
+import '@zengrid/core/styles.css'
 
-const container = document.getElementById('grid-container')!;
-
-const grid = new Zengrid(container, {
-  rowCount: 100000,
-  colCount: 10,
-  rowHeight: 30,
-  colWidth: 100
-});
-
-// Set data
-grid.setData([
-  ['Cell 0,0', 'Cell 0,1', ...],
-  ['Cell 1,0', 'Cell 1,1', ...],
-  ...
-]);
-
-// Render
-grid.render();
+const grid = new Zengrid(document.getElementById('orders'), {
+  rowCount: 2, colCount: 1, rowHeight: 36, colWidth: 180,
+  columns: [{ field: 'note', header: 'Note', editable: true, editor: 'text' }]
+})
+grid.setData([['Ready'], ['Queued']])
+grid.render()
+const extensions = createGridExtensions(grid)
+extensions.update([g => g.on('edit:commit', e => console.log(e.cell, e.newValue))])
+export function destroy() {
+  try { extensions.dispose() } finally { grid.destroy() }
+}
 ```
 
-## License
+Use setData for replacements. Register one stable reference per manager or factory.
+Retained references stay attached until removal. Cleanup runs in reverse installation order.
+Mount after hydration. Enterprise is optional and uses a separate pair of private archives.
 
-MIT License - Free for commercial and non-commercial use.
+[JavaScript](https://zengrid.dev/guides/javascript-community/) ·
+[TypeScript](https://zengrid.dev/guides/typescript-community/) ·
+[Enterprise migration](https://zengrid.dev/guides/framework-installation/)
 
-## Links
-
-- [Documentation](https://zengrid.dev/docs)
-- [Examples](https://zengrid.dev/examples)
-- [GitHub](https://github.com/yourusername/zengrid)
+Community is MIT licensed.

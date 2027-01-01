@@ -1,52 +1,76 @@
-name: Publish to npm
-
+name: Certify and publish Community
 on:
   push:
-    tags:
-      - 'v*'
-
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency: zengrid-public-release
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm release:verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: community
+          if-no-files-found: error
+          path: |
+            dist/release/packages.json
+            dist/release/zengrid-*.tgz
+            dist/release/community.json
+
+  consumers:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        pm: [npm, pnpm]
+        target: [js, angular18, angular19, angular20, angular21, react18, react19]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: community
+          path: dist/release
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: node scripts/release/consumer.mjs ${{ matrix.pm }} ${{ matrix.target }}
+
+  publish:
+    needs: consumers
+    runs-on: ubuntu-latest
+    environment: commercial-certification
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           registry-url: https://registry.npmjs.org
-
-      - run: pnpm install --frozen-lockfile
-
-      - run: pnpm build
-
-      - run: pnpm test
-
-      - name: Publish @zengrid/shared
-        run: pnpm publish --no-git-checks --access public
-        working-directory: packages/shared
+      - uses: actions/download-artifact@v4
+        with:
+          name: community
+          path: dist/release
+      - run: node scripts/release/versions.mjs
+      - name: Verify private certification and publish tested archives in dependency order
+        run: node scripts/release/publish.mjs
         env:
+          ZENGRID_CERTIFIED_RELEASE: ${{ vars.ZENGRID_CERTIFIED_RELEASE }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish @zengrid/core
-        run: pnpm publish --no-git-checks --access public
-        working-directory: packages/core
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish @zengrid/angular
-        run: pnpm publish --no-git-checks --access public
-        working-directory: dist/angular
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Create GitHub Release
-        run: gh release create "$GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

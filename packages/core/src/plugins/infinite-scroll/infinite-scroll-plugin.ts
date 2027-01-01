@@ -1,87 +1,27 @@
+import { shiftRowStoreAfterPrune } from './prune';
 import type { GridPlugin, PluginDisposable } from '../../reactive/types';
-import type { ViewportModel } from '../../features/viewport/viewport-model';
 import type { ViewportEvent } from '../../features/viewport/types';
-import type { VirtualScroller } from '../../rendering/virtual-scroller';
-export interface InfiniteScrollDOM {
-  updateCanvasSize(width: number, height: number): void;
-}
-
-export interface InfiniteScrollPluginOptions {
-  enabled: boolean;
-  threshold?: number;
-  enableSlidingWindow?: boolean;
-  windowSize?: number;
-  pruneThreshold?: number;
-  onLoadMoreRows: (currentRowCount: number) => Promise<any[][]>;
-  onDataPruned?: (rowsRemoved: number, virtualOffset: number) => void;
-  getViewportModel: () => ViewportModel;
-  getScroller: () => VirtualScroller | null;
-  getDOM: () => InfiniteScrollDOM | null;
-  setData: (data: any[][]) => void;
-  refresh: () => void;
-  getState: () => { data: any[][]; rowCount: number };
-  setRowCount: (count: number) => void;
-}
-
+import type { InfiniteScrollPluginOptions } from './types';
+export type { InfiniteScrollPluginOptions, InfiniteScrollDOM } from './types';
 export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions): GridPlugin {
   return {
     name: 'infinite-scroll',
     phase: 130,
     dependencies: ['core'],
-    setup(store, api): PluginDisposable {
+    setup(store, api, context): PluginDisposable {
       let isLoadingMoreRows = false;
       let hasMoreRows = true;
       let virtualRowOffset = 0;
       let actualRowCount = 0;
       let disposed = false;
-      let viewportSubscription: (() => void) | null = null;
-
-      function shiftRowStoreAfterPrune(rowsRemoved: number, prunedHeight: number): void {
-        if (rowsRemoved <= 0) return;
-
-        const currentTop = store.get('scroll.top') as number | undefined;
-        if (typeof currentTop === 'number') {
-          store.set('scroll.top', Math.max(0, currentTop - prunedHeight));
-        }
-
-        const ranges = store.get('selection.ranges') as
-          | Array<{
-              startRow: number;
-              endRow: number;
-              startCol: number;
-              endCol: number;
-            }>
-          | undefined;
-        if (Array.isArray(ranges)) {
-          const shifted = [];
-          for (let i = 0; i < ranges.length; i++) {
-            const r = ranges[i];
-            if (r.endRow < rowsRemoved) continue;
-            shifted.push({
-              ...r,
-              startRow: Math.max(0, r.startRow - rowsRemoved),
-              endRow: r.endRow - rowsRemoved,
-            });
-          }
-          store.set('selection.ranges', shifted);
-        }
-
-        const active = store.get('selection.active') as { row: number; col: number } | null | undefined;
-        if (active) {
-          store.set(
-            'selection.active',
-            active.row < rowsRemoved ? null : { ...active, row: active.row - rowsRemoved }
-          );
-        }
-
-        const editing = store.get('editing.active') as { row: number; col: number } | null | undefined;
-        if (editing) {
-          store.set(
-            'editing.active',
-            editing.row < rowsRemoved ? null : { ...editing, row: editing.row - rowsRemoved }
-          );
-        }
+      let generation = 0;
+      function invalidate() {
+        generation++;
+        hasMoreRows = true;
+        isLoadingMoreRows = false;
+        store.set('infiniteScroll.loading', false);
       }
+      let viewportSubscription: (() => void) | null = null;
 
       store.extend('infiniteScroll.loading', false, 'infinite-scroll');
       store.extend(
@@ -108,6 +48,7 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
       async function loadMoreRows(): Promise<void> {
         if (!options.onLoadMoreRows || isLoadingMoreRows) return;
 
+        const request = generation;
         isLoadingMoreRows = true;
         store.set('infiniteScroll.loading', true);
 
@@ -116,7 +57,7 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
           const currentRowCount = state.rowCount;
           const newRows = await options.onLoadMoreRows(currentRowCount);
 
-          if (disposed) return;
+          if (disposed || generation !== request) return;
 
           if (!newRows || newRows.length === 0) {
             hasMoreRows = false;
@@ -146,7 +87,7 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
               currentData.splice(0, rowsToRemove);
               virtualRowOffset += rowsToRemove;
 
-              shiftRowStoreAfterPrune(rowsToRemove, prunedHeight);
+              shiftRowStoreAfterPrune(store, rowsToRemove, prunedHeight);
 
               if (options.onDataPruned) {
                 options.onDataPruned(rowsToRemove, virtualRowOffset);
@@ -172,12 +113,12 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
           options.refresh();
           updateStats();
         } catch (error) {
-          if (disposed) return;
+          if (disposed || generation !== request) return;
           console.error('Error loading more rows:', error);
           hasMoreRows = false;
         } finally {
-          isLoadingMoreRows = false;
-          if (!disposed) {
+          if (!disposed && request === generation) {
+            isLoadingMoreRows = false;
             store.set('infiniteScroll.loading', false);
           }
         }
@@ -186,10 +127,10 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
       store.action(
         'infiniteScroll:init',
         (dataLength: number) => {
-          if (actualRowCount === 0) {
-            actualRowCount = dataLength;
-            updateStats();
-          }
+          invalidate();
+          virtualRowOffset = 0;
+          actualRowCount = dataLength;
+          updateStats();
         },
         'infinite-scroll'
       );
@@ -222,8 +163,7 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
       store.action(
         'infiniteScroll:reset',
         () => {
-          isLoadingMoreRows = false;
-          hasMoreRows = true;
+          invalidate();
           virtualRowOffset = 0;
           actualRowCount = 0;
           updateStats();
@@ -239,6 +179,9 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
 
       return {
         teardown: [
+          context.subscribeOptions(({ changedKeys }) => {
+            if (changedKeys.includes('onLoadMoreRows')) invalidate();
+          }),
           () => {
             disposed = true;
             if (viewportSubscription) {

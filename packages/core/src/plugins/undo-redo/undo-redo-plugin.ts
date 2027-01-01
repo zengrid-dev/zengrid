@@ -135,6 +135,13 @@ export function createUndoRedoPlugin(options?: UndoRedoPluginOptions): GridPlugi
       );
 
       api.register('undoRedo', {
+        capture: () => ({ undo: engineUndoStack.slice(), redo: engineRedoStack.slice() }),
+        resume: ({ undo, redo }: { undo: EngineBatchEntry[]; redo: EngineBatchEntry[] }) => {
+          for (const entry of undo) engineUndoStack.push(entry);
+          for (const entry of redo) engineRedoStack.push(entry);
+          for (const entry of [...undo, ...redo]) arrayPatchesByBatch.set(entry.batchId, entry.arrayPatches);
+          syncState();
+        },
         undo: () => store.exec('undoRedo:undo'),
         redo: () => store.exec('undoRedo:redo'),
         recordCellEdit: (

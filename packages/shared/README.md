@@ -1,5 +1,7 @@
 # @zengrid/shared
 
+Shared 1.4.0 is the companion to Core 1.7.0 and Engine 0.1.0. Core installs the matching version automatically.
+
 Shared algorithms and data structures for ZenGrid - reusable primitives for building high-performance grid applications.
 
 ## Features

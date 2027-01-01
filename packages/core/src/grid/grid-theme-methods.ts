@@ -31,7 +31,8 @@ export function createThemeMethods(ctx: SlimGridContext): ThemeMethods {
   function resolveTheme(nameOrObject: string | ZenGridTheme): ZenGridTheme {
     if (typeof nameOrObject === 'string') {
       const theme = getTheme(nameOrObject);
-      if (!theme) throw new Error(`Theme "${nameOrObject}" not found. Available: ${listThemes().join(', ')}`);
+      if (!theme)
+        throw new Error(`Theme "${nameOrObject}" not found. Available: ${listThemes().join(', ')}`);
       return theme;
     }
     return nameOrObject;
@@ -82,19 +83,28 @@ export function createThemeMethods(ctx: SlimGridContext): ThemeMethods {
     },
   };
 
-  // Apply initial theme from options
-  if (ctx.options.autoTheme) {
-    methods.setupAutoTheme();
-  } else if (ctx.options.theme) {
-    const themeOption = ctx.options.theme;
-    if (typeof themeOption === 'object' && 'base' in themeOption && 'override' in themeOption) {
-      // { base, override }: start from a base theme and layer a PartialTheme on top
-      currentTheme = mergeTheme(resolveTheme(themeOption.base), themeOption.override);
-      applyTheme(ctx.container, currentTheme, applyOptions);
-    } else {
-      methods.setTheme(themeOption as string | ZenGridTheme);
-    }
+  function configureTheme(reset: boolean) {
+    methods.destroyAutoTheme();
+    if (ctx.options.autoTheme) {
+      methods.setupAutoTheme();
+    } else if (ctx.options.theme) {
+      const themeOption = ctx.options.theme;
+      if (typeof themeOption === 'object' && 'base' in themeOption && 'override' in themeOption) {
+        // { base, override }: start from a base theme and layer a PartialTheme on top
+        currentTheme = mergeTheme(resolveTheme(themeOption.base), themeOption.override);
+        applyTheme(ctx.container, currentTheme, applyOptions);
+      } else {
+        methods.setTheme(themeOption as string | ZenGridTheme);
+      }
+    } else if (reset) methods.resetTheme();
   }
+  configureTheme(false);
+  ctx._cleanup?.push(
+    ctx.optionsManager.subscribe(({ changedKeys }) => {
+      if (changedKeys.includes('theme') || changedKeys.includes('autoTheme')) configureTheme(true);
+    }),
+    methods.destroyAutoTheme
+  );
 
   return methods;
 }

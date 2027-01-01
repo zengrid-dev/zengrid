@@ -14,6 +14,8 @@ export interface RowPinContext {
   rowCount: number;
   /** Stable identity of the row at a render-row index. */
   getRowId: (row: number) => unknown;
+  /** Source index for providers supporting positional as well as keyed pins. */
+  getSourceIndex?: (row: number) => number | undefined;
 }
 
 /**

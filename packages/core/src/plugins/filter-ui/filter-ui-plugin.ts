@@ -17,6 +17,7 @@ export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin
     phase: 25,
     dependencies: ['filter'],
     setup(store, api, context): PluginDisposable {
+      let customization = context.getOptions().filterPopup;
       let filterUI: GridFilterUI | null = null;
 
       store.action(
@@ -29,6 +30,7 @@ export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin
           filterUI = new GridFilterUI({
             container,
             events,
+            customization,
             columns: options.getColumns(),
             getFilterState: () => store.get('filter.state') as FilterModel[],
             getFilterExpression: () => store.get('filter.expression') as FilterExpression | null,
@@ -73,6 +75,8 @@ export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin
       );
 
       const unsubscribeOptions = context.subscribeOptions((change) => {
+        if (change.changedKeys.includes('filterPopup'))
+          setCustomization(change.currentOptions.filterPopup);
         if (!change.changedKeys.includes('columns')) {
           return;
         }
@@ -80,7 +84,13 @@ export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin
         filterUI?.setColumns(options.getColumns() ?? []);
       });
 
+      function setCustomization(next: typeof customization) {
+        customization = next;
+        filterUI?.setCustomization(next);
+      }
+
       api.register('filterUI', {
+        setCustomization,
         destroy: () => {
           if (filterUI) {
             filterUI.destroy();

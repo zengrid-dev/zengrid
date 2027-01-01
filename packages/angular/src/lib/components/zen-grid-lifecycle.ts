@@ -1,5 +1,5 @@
 import type { ChangeDetectorRef, NgZone, OutputEmitterRef } from '@angular/core';
-import type { CellRange, FilterModel, GridOptions, GridPlugin, SortState, Zengrid } from '@zengrid/core';
+import type { CellRange, FilterModel, GridOptions, SortState, Zengrid } from '@zengrid/core';
 import { EVENT_MAP, HIGH_FREQUENCY_EVENTS } from '../utils/event-map';
 import type { ZenGridSignalController } from './zen-grid-signals';
 
@@ -22,14 +22,7 @@ export function applySelectionRanges(grid: Zengrid, ranges: readonly CellRange[]
   }
 }
 
-export function installMissingGridPlugins(grid: Zengrid, plugins: readonly GridPlugin[]): void {
-  const host = grid.getPluginHost();
-  for (const plugin of plugins) {
-    if (!host.has(plugin.name)) {
-      grid.usePlugin(plugin);
-    }
-  }
-}
+export { installMissingPlugins as installMissingGridPlugins } from '@zengrid/core';
 
 export function wireGridEvents(
   grid: Zengrid,

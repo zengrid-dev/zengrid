@@ -1,7 +1,5 @@
+import { registerHeaderApi } from './header-api';
 import type { GridPlugin, PluginDisposable, GridStore, GridApi } from '../../reactive/types';
-import type { GridOptions, SortState, FilterModel } from '../../types';
-import type { EventEmitter } from '../../events/event-emitter';
-import type { GridEvents } from '../../events/grid-events';
 import type { HeaderRenderer } from '../../rendering/headers/header-renderer.interface';
 import type { HeaderCellMetadata } from './header-types';
 import { resolveHeaderHeight, resolveColumnGroupLevels } from './header-types';
@@ -15,17 +13,11 @@ import {
   renderColumnGroups,
   syncGroupScroll,
 } from './header-dom-operations';
-import { renderAllHeaders, updateHeaderByColumnId, updateHeaderByIndex, updateAllHeaders } from './header-rendering';
-import { subscribeToColumnChanges } from './header-reactive-subscription';
-import type { ColumnModel } from '../../features/columns/column-model';
-import { ColumnVisibilityPlugin } from '../../features/columns/plugins/column-visibility';
+import { renderAllHeaders, updateHeaderByIndex, updateAllHeaders } from './header-rendering';
+import { headerBindings } from './header-bindings';
 
-export interface HeaderPluginOptions {
-  options: GridOptions;
-  events: EventEmitter<GridEvents>;
-  getColumnModel: () => ColumnModel | null;
-}
-
+import type { HeaderPluginOptions } from './header-bindings';
+export type { HeaderPluginOptions } from './header-bindings';
 /**
  * HeaderPlugin - Manages grid header lifecycle and rendering.
  *
@@ -38,22 +30,17 @@ export function createHeaderPlugin(opts: HeaderPluginOptions): GridPlugin {
     phase: 70,
     dependencies: ['core', 'dom', 'column'],
     setup(store: GridStore, api: GridApi): PluginDisposable {
-      const { events, getColumnModel, options } = opts;
+      const { getColumnModel, options } = opts;
 
       const registry = new HeaderRendererRegistry();
       const headerCells = new Map<string, HeaderCellMetadata>();
       let headerCellsContainer: HTMLElement | null = null;
       let headerGroupsContainer: HTMLElement | null = null;
-      let columnSubscription: (() => void) | null = null;
-      let colPinUnsub: (() => void) | null = null;
-      let colGroupUnsub: (() => void) | null = null;
       let lastScrollLeft = 0;
-      const eventUnsubs: Array<() => void> = [];
 
       // Leaf-header row height; grouped-header banners add `levels` rows on top.
-      const headerHeight = resolveHeaderHeight(options);
+      let headerHeight = resolveHeaderHeight(options);
       const groupLevels = resolveColumnGroupLevels(options);
-      const groupsHeight = headerHeight * groupLevels;
 
       // Draw the grouped-header banners at the current scroll offset.
       function paintGroups(scrollLeft: number): void {
@@ -86,138 +73,18 @@ export function createHeaderPlugin(opts: HeaderPluginOptions): GridPlugin {
         );
       }
 
-      // Toggle a group's collapsed state and reconcile column visibility from the
-      // provider. Hiding/showing columns fires the model's visibility events,
-      // which re-render the headers (banners included) and the body.
-      function toggleGroupCollapse(groupId: string): void {
-        const provider = options.colGroupProvider;
-        const model = getColumnModel();
-        if (!provider?.toggleCollapse || !model) return;
-        provider.toggleCollapse(groupId);
-
-        const managed = provider.managedFields?.() ?? [];
-        if (managed.length === 0) {
-          store.exec('header:refresh');
-          return;
-        }
-        const hidden = new Set(provider.hiddenFields?.() ?? []);
-        const visibility = new ColumnVisibilityPlugin(model);
-        model.batchUpdate(() => {
-          for (const field of managed) {
-            const col = model.getColumnByField(field);
-            if (!col) continue;
-            if (hidden.has(field)) visibility.hide(col.id);
-            else visibility.show(col.id);
-          }
-        });
-      }
-
       // Register default renderers
       registerDefaultRenderers(registry);
 
-      function getSortState(): SortState[] {
-        try {
-          return (store.get('sort.state') as SortState[]) ?? [];
-        } catch {
-          return [];
-        }
-      }
-
-      function getFilterState(): FilterModel[] {
-        try {
-          return (store.get('filter.state') as FilterModel[]) ?? [];
-        } catch {
-          return [];
-        }
-      }
-
-      function getConfig() {
-        const columnModel = getColumnModel();
-        if (!columnModel) return null;
-        const headerContainer = store.get('dom.headerContainer') as HTMLElement | null;
-        if (!headerContainer) return null;
-        return {
-          columnModel,
-          container: headerContainer,
-          eventEmitter: events,
-          getSortState,
-          getFilterState,
-          headerHeight,
-          enableScrollSync: true,
-        };
-      }
-
+      const { initialize, getConfig } = headerBindings(store, opts, headerCells);
+      let unbind: (() => void) | undefined;
       // --- Actions ---
 
       store.action(
         'header:initialize',
         () => {
-          const columnModel = getColumnModel();
-          if (!columnModel) return;
-
-          // Subscribe to column model changes
-          columnSubscription = subscribeToColumnChanges(columnModel, {
-            onWidthChange: (columnId: string) => {
-              const config = getConfig();
-              if (config) {
-                updateHeaderByColumnId(columnId, headerCells, config.columnModel, config, headerHeight);
-              }
-            },
-            onVisibilityChange: () => store.exec('header:refresh'),
-            onReorderChange: () => store.exec('header:refresh'),
-            onOtherChange: (columnId: string) => {
-              const config = getConfig();
-              if (config) {
-                updateHeaderByColumnId(columnId, headerCells, config.columnModel, config, headerHeight);
-              }
-            },
-          });
-
-          // Setup event listeners (store unsubs for teardown)
-          eventUnsubs.push(
-            events.on('sort:change', () => store.exec('header:updateAll')),
-            events.on('filter:change', () => store.exec('header:updateAll')),
-            events.on('scroll', (payload: any) => {
-              if (payload.scrollLeft !== undefined) {
-                syncHorizontalScroll(headerCellsContainer, payload.scrollLeft);
-                syncGroupScroll(headerGroupsContainer, payload.scrollLeft);
-                freezePinnedHeaders(payload.scrollLeft);
-                lastScrollLeft = payload.scrollLeft;
-              }
-            })
-          );
-
-          // Re-freeze headers when the pinned set changes live (pin/unpin).
-          colPinUnsub =
-            options.colPinProvider?.subscribe?.(() => {
-              store.exec('header:refresh');
-            }) ?? null;
-
-          // Re-render banners when the grouping changes (e.g. expand/collapse).
-          colGroupUnsub =
-            options.colGroupProvider?.subscribe?.(() => {
-              store.exec('header:refresh');
-            }) ?? null;
-
-          // Delegate banner-toggle clicks to collapse/expand a group. Bound on
-          // the stable header container since the banner strip is rebuilt each
-          // render.
-          if (options.colGroupProvider?.toggleCollapse) {
-            const headerContainer = store.get('dom.headerContainer') as HTMLElement | null;
-            if (headerContainer) {
-              const onGroupToggle = (e: Event) => {
-                const toggle = (e.target as HTMLElement | null)?.closest?.(
-                  '.zg-header-group-toggle'
-                ) as HTMLElement | null;
-                const groupId = toggle?.dataset['groupId'];
-                if (groupId) toggleGroupCollapse(groupId);
-              };
-              headerContainer.addEventListener('click', onGroupToggle);
-              eventUnsubs.push(() =>
-                headerContainer.removeEventListener('click', onGroupToggle)
-              );
-            }
-          }
+          unbind?.();
+          unbind = initialize();
         },
         'header'
       );
@@ -225,13 +92,19 @@ export function createHeaderPlugin(opts: HeaderPluginOptions): GridPlugin {
       store.action(
         'header:render',
         () => {
+          headerHeight = resolveHeaderHeight(options);
+          const groupsHeight = headerHeight * groupLevels;
           const config = getConfig();
           if (!config) return;
 
           const previous = headerCellsContainer;
           destroyHeaders(headerCells, previous);
 
-          const containers = createHeaderCellsContainer(config.container, headerHeight, groupsHeight);
+          const containers = createHeaderCellsContainer(
+            config.container,
+            headerHeight,
+            groupsHeight
+          );
           headerCellsContainer = containers.cells;
           headerGroupsContainer = containers.groups;
 
@@ -303,37 +176,16 @@ export function createHeaderPlugin(opts: HeaderPluginOptions): GridPlugin {
         'header'
       );
 
-      api.register('header', {
-        initialize: () => store.exec('header:initialize'),
-        render: () => store.exec('header:render'),
-        update: (columnIndex: number) => store.exec('header:update', columnIndex),
-        updateAll: () => store.exec('header:updateAll'),
-        refresh: () => store.exec('header:refresh'),
-        registerRenderer: (name: string, renderer: HeaderRenderer) =>
-          store.exec('header:registerRenderer', name, renderer),
-        syncScroll: (scrollLeft: number) => store.exec('header:syncScroll', scrollLeft),
-        getHeaderHeight: () => headerHeight,
-        getHeaderCellsContainer: () => headerCellsContainer,
-        getHeaderContainer: () => store.get('dom.headerContainer'),
-      });
-
+      registerHeaderApi(
+        store,
+        api,
+        () => headerHeight,
+        () => headerCellsContainer
+      );
       return {
         teardown: [
           () => {
-            for (const unsub of eventUnsubs) unsub();
-            eventUnsubs.length = 0;
-            if (columnSubscription) {
-              columnSubscription();
-              columnSubscription = null;
-            }
-            if (colPinUnsub) {
-              colPinUnsub();
-              colPinUnsub = null;
-            }
-            if (colGroupUnsub) {
-              colGroupUnsub();
-              colGroupUnsub = null;
-            }
+            unbind?.();
             destroyHeaders(headerCells, headerCellsContainer);
             headerCells.clear();
             headerCellsContainer = null;

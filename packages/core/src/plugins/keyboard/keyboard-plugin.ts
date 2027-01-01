@@ -1,19 +1,14 @@
+import { keyboardEvents } from './keyboard-events';
+import { keyboardScroll } from './keyboard-scroll';
 import type { GridPlugin, PluginDisposable } from '../../reactive/types';
 import type { CellRef, GridOptions, GridState } from '../../types';
 import { NAV_KEYS, isEditableTarget, nextCell } from './keyboard-nav-utils';
-import { resolveAnchorViewRow, viewSpanToDataRuns } from '../selection/view-span';
-import type { ViewAnchor } from '../selection/view-span';
-
+import { moveSelection } from './move-selection';
 export interface KeyboardPluginOptions {
   options?: GridOptions;
   state?: GridState;
   container?: HTMLElement;
   getColumnModel?: () => { getVisibleColumnsInOrder?: () => unknown[] } | null;
-}
-
-interface Scroller {
-  getCellPosition(row: number, col: number): { x: number; y: number; width: number; height: number };
-  getRowAtOffset(offset: number): number;
 }
 
 /**
@@ -48,97 +43,23 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
         return pluginOpts?.options?.rowCount ?? 0;
       }
 
-      function getScroller(): Scroller | null {
-        const fn = api.getMethod('rendering', 'getScroller') as (() => Scroller | null) | undefined;
-        return fn ? fn() : null;
-      }
-
-      function pageStep(scroller: Scroller | null, scrollContainer: HTMLElement | null): number {
-        if (scroller && scrollContainer) {
-          const top = scrollContainer.scrollTop;
-          const rows = scroller.getRowAtOffset(top + scrollContainer.clientHeight) -
-            scroller.getRowAtOffset(top);
-          if (rows > 0) return rows;
-        }
-        return 10;
-      }
-
-      function scrollIntoView(cell: CellRef): void {
-        const scroller = getScroller();
-        const scrollContainer = store.get('dom.scrollContainer') as HTMLElement | null;
-        if (!scroller || !scrollContainer) return;
-
-        const pos = scroller.getCellPosition(cell.row, cell.col);
-        const st = scrollContainer.scrollTop;
-        const sl = scrollContainer.scrollLeft;
-        const ch = scrollContainer.clientHeight;
-        const cw = scrollContainer.clientWidth;
-
-        let newTop = st;
-        let newLeft = sl;
-        if (pos.y < st) newTop = pos.y;
-        else if (pos.y + pos.height > st + ch) newTop = pos.y + pos.height - ch;
-        if (pos.x < sl) newLeft = pos.x;
-        else if (pos.x + pos.width > sl + cw) newLeft = pos.x + pos.width - cw;
-
-        if (newTop !== st || newLeft !== sl) {
-          scrollContainer.scrollTop = newTop;
-          scrollContainer.scrollLeft = newLeft;
-          if (store.hasAction('rendering:handleScroll')) {
-            store.exec('rendering:handleScroll', newTop, newLeft);
-          }
-        }
-      }
-
-      let anchor: ViewAnchor | null = null;
-
-      function toDataRow(viewRow: number): number {
-        const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
-        return viewIndices?.[viewRow] ?? viewRow;
-      }
-
-      function setActive(cell: CellRef, extend: boolean): void {
-        const state = pluginOpts?.state;
-        if (state) state.activeCell = cell;
-
-        // Selection ranges are stored in source (data) row indices so they
-        // survive sort/filter. `state.activeCell` and `selection.active` stay
-        // in view coordinates for rendering/editing.
-        const dataRow = toDataRow(cell.row);
-
-        if (extend && anchor && store.hasAction('selection:selectDataRuns')) {
-          // The shift-span is the set of VIEW rows between the anchor and the
-          // cursor; map it to contiguous source runs. A single source interval
-          // between the endpoints would select the wrong rows on a
-          // sorted/filtered view.
-          const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
-          const fromViewRow = resolveAnchorViewRow(viewIndices, anchor);
-          const runs = viewSpanToDataRuns(viewIndices, fromViewRow, cell.row);
-          store.exec('selection:selectDataRuns', runs, anchor.col, cell.col);
-        } else if (extend && anchor && store.hasAction('selection:selectRange')) {
-          store.exec('selection:selectRange', anchor.dataRow, anchor.col, dataRow, cell.col);
-        } else if (store.hasAction('selection:selectCell')) {
-          store.exec('selection:selectCell', dataRow, cell.col);
-          store.exec('selection:setActive', cell);
-          anchor = { viewRow: cell.row, dataRow, col: cell.col };
-        } else {
-          anchor = { viewRow: cell.row, dataRow, col: cell.col };
-        }
-
-        // selection:* already refreshes classes via lifecycle; refresh directly when
-        // there is no selection plugin so the active-cell highlight still repaints.
-        if (!store.hasAction('selection:selectCell') && store.hasAction('rendering:refreshSelectionClasses')) {
-          store.exec('rendering:refreshSelectionClasses');
-        }
-
-        scrollIntoView(cell);
-      }
-
+      const { scrollIntoView, pageStep, getScroller } = keyboardScroll(store, api);
+      const setActive = moveSelection(store, pluginOpts, scrollIntoView);
+      const { activeCell, keyPayload, handleKeyUp } = keyboardEvents(store, api, pluginOpts);
       const handleKeyDown = (event: KeyboardEvent): void => {
         const state = pluginOpts?.state;
         if (!state || state.editingCell) return;
         if (isEditableTarget(event.target)) return;
 
+        let prevented = false;
+        api.fireEvent('key:down', {
+          ...keyPayload(event),
+          preventDefault: () => {
+            prevented = true;
+            event.preventDefault();
+          },
+        });
+        if (prevented || event.defaultPrevented) return;
         const cmd = event.ctrlKey || event.metaKey;
         const key = event.key;
 
@@ -173,7 +94,7 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
 
         if (!NAV_KEYS.has(key)) return;
 
-        const active = state.activeCell;
+        const active = activeCell();
         if (!active) {
           setActive({ row: 0, col: 0 }, false);
           event.preventDefault();
@@ -187,9 +108,8 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
           target = { row: rows - 1, col: cols - 1 };
         } else {
           const scrollContainer = store.get('dom.scrollContainer') as HTMLElement | null;
-          const step = key === 'PageUp' || key === 'PageDown'
-            ? pageStep(getScroller(), scrollContainer)
-            : 1;
+          const step =
+            key === 'PageUp' || key === 'PageDown' ? pageStep(getScroller(), scrollContainer) : 1;
           target = nextCell(key, active, step, rows, cols);
         }
 
@@ -217,6 +137,8 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
             container.setAttribute('tabindex', '0');
           }
 
+          container.addEventListener('keyup', handleKeyUp);
+          domCleanups.push(() => container.removeEventListener('keyup', handleKeyUp));
           container.addEventListener('keydown', handleKeyDown);
           container.addEventListener('mousedown', focusOnCellClick);
           domCleanups.push(() => container.removeEventListener('keydown', handleKeyDown));
@@ -227,7 +149,7 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
 
       api.register('keyboard', {
         setActiveCell: (cell: CellRef) => setActive(cell, false),
-        getActiveCell: () => pluginOpts?.state?.activeCell ?? null,
+        getActiveCell: () => activeCell() ?? null,
       });
 
       return { teardown: [() => domCleanups.forEach((fn) => fn())] };

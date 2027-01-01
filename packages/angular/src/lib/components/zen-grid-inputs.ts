@@ -1,10 +1,11 @@
-import { Directive, contentChildren, inject, input, model } from '@angular/core';
+import { Directive, contentChildren, inject, input, model, type InputSignal } from '@angular/core';
 import type {
   CellOverflowConfig,
   CellRange,
   ColumnDef,
   FilterModel,
   GridOptions,
+  GridExtension,
   GridPlugin,
   LoadingConfig,
   PaginationConfig,
@@ -18,7 +19,7 @@ import { TemplateBridgeService } from '../services/template-bridge.service';
 import { ZEN_GRID_CONFIG } from '../services/zen-grid-config.token';
 import { ZenColumnComponent } from './zen-column.component';
 import { ZenGridApiBaseDirective } from './zen-grid-api-base';
-import type { DiffedOptionKey } from './zen-grid-options';
+import { DIFFED_OPTION_KEYS, type DiffedOptionKey } from './zen-grid-options';
 
 /**
  * Abstract base directive declaring all signal inputs, two-way models, and
@@ -61,6 +62,8 @@ export abstract class ZenGridInputsDirective extends ZenGridApiBaseDirective {
   readonly onLoadMoreRows = input<GridOptions['onLoadMoreRows']>(undefined);
 
   // --- Config Object Inputs ---
+  readonly theme = input<GridOptions['theme']>(undefined);
+  readonly undoRedo = input<GridOptions['undoRedo']>(undefined);
   readonly pagination = input<PaginationConfig | undefined>(undefined);
   readonly loading = input<LoadingConfig | undefined>(undefined);
   readonly infiniteScrolling = input<GridOptions['infiniteScrolling']>(undefined);
@@ -85,6 +88,18 @@ export abstract class ZenGridInputsDirective extends ZenGridApiBaseDirective {
   readonly onSelectionChangeCallback = input<GridOptions['onSelectionChange']>(undefined);
   readonly onPageChangeCallback = input<GridOptions['onPageChange']>(undefined);
   readonly onColumnWidthsChangeCallback = input<GridOptions['onColumnWidthsChange']>(undefined);
+
+  /** Managers attach after render and are released before grid destruction. */
+  readonly extensions = input<readonly GridExtension[]>([]);
+  readonly spanProvider = input<GridOptions['spanProvider']>(undefined);
+  readonly pinProvider = input<GridOptions['pinProvider']>(undefined);
+  readonly rowStyleProvider = input<GridOptions['rowStyleProvider']>(undefined);
+  readonly cellStyleProvider = input<GridOptions['cellStyleProvider']>(undefined);
+  readonly colPinProvider = input<GridOptions['colPinProvider']>(undefined);
+  readonly colGroupProvider = input<GridOptions['colGroupProvider']>(undefined);
+  readonly fullWidthProvider = input<GridOptions['fullWidthProvider']>(undefined);
+  readonly getRowId: InputSignal<GridOptions['getRowId']> = input<GridOptions['getRowId']>(undefined);
+  readonly getRowVersion: InputSignal<GridOptions['getRowVersion']> = input<GridOptions['getRowVersion']>(undefined);
 
   // --- Plugin Input ---
   readonly plugins = input<GridPlugin[]>([]);
@@ -144,43 +159,20 @@ export abstract class ZenGridInputsDirective extends ZenGridApiBaseDirective {
   }
 
   protected getOptionEntries(): ReadonlyArray<readonly [DiffedOptionKey, unknown]> {
-    return [
-      ['rowHeight', this.getResolvedRowHeight()],
-      ['colWidth', this.getResolvedColWidth()],
-      ['selectionType', this.selectionType()],
-      ['enableSelection', this.enableSelection()],
-      ['enableMultiSelection', this.enableMultiSelection()],
-      ['enableKeyboardNavigation', this.enableKeyboardNavigation()],
-      ['enableA11y', this.enableA11y()],
-      ['enableCellPooling', this.enableCellPooling()],
-      ['hideLastColumnBorder', this.hideLastColumnBorder()],
-      ['enableColumnResize', this.enableColumnResize()],
-      ['enableColumnDrag', this.enableColumnDrag()],
-      ['dataMode', this.getConfiguredDataMode()],
-      ['onDataRequest', this.onDataRequest()],
-      ['onLoadMoreRows', this.onLoadMoreRows()],
-      ['pagination', this.pagination()],
-      ['loading', this.loading()],
-      ['infiniteScrolling', this.infiniteScrolling()],
-      ['rowHeightMode', this.rowHeightMode()],
-      ['rowHeightConfig', this.rowHeightConfig()],
-      ['headerHeight', this.headerHeight()],
-      ['columnResize', this.columnResize()],
-      ['columnDrag', this.columnDrag()],
-      ['cellOverflow', this.cellOverflow()],
-      ['editing', this.editing()],
-      ['autoResize', this.autoResize()],
-      ['overscanRows', this.overscanRows()],
-      ['overscanCols', this.overscanCols()],
-      ['sortIcons', this.sortIcons()],
-      ['rendererCache', this.rendererCache()],
-      ['onScroll', this.onScrollCallback()],
-      ['onCellClick', this.onCellClickCallback()],
-      ['onCellDoubleClick', this.onCellDoubleClickCallback()],
-      ['onCellContextMenu', this.onCellContextMenuCallback()],
-      ['onSelectionChange', this.onSelectionChangeCallback()],
-      ['onPageChange', this.onPageChangeCallback()],
-      ['onColumnWidthsChange', this.onColumnWidthsChangeCallback()],
-    ];
+    return DIFFED_OPTION_KEYS.map((key) => {
+      switch (key) {
+        case 'rowHeight': return [key, this.getResolvedRowHeight()];
+        case 'colWidth': return [key, this.getResolvedColWidth()];
+        case 'dataMode': return [key, this.getConfiguredDataMode()];
+        case 'onScroll': return [key, this.onScrollCallback()];
+        case 'onCellClick': return [key, this.onCellClickCallback()];
+        case 'onCellDoubleClick': return [key, this.onCellDoubleClickCallback()];
+        case 'onCellContextMenu': return [key, this.onCellContextMenuCallback()];
+        case 'onSelectionChange': return [key, this.onSelectionChangeCallback()];
+        case 'onPageChange': return [key, this.onPageChangeCallback()];
+        case 'onColumnWidthsChange': return [key, this.onColumnWidthsChangeCallback()];
+        default: return [key, this[key]()];
+      }
+    });
   }
 }

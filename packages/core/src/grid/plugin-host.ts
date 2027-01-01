@@ -1,3 +1,4 @@
+import { GridApiImpl } from './grid-api';
 import type {
   GridStore,
   GridPlugin,
@@ -11,6 +12,7 @@ import type { GridOptions } from '../types';
 interface PluginEntry {
   plugin: GridPlugin;
   disposable?: PluginDisposable;
+  namespaces: string[];
 }
 
 export class PluginHost {
@@ -45,11 +47,20 @@ export class PluginHost {
       }
     }
 
-    const entry: PluginEntry = { plugin };
+    const entry: PluginEntry = { plugin, namespaces: [] };
     this.plugins.set(plugin.name, entry);
 
     const start = performance.now();
-    const disposable = plugin.setup(this.store, this.api, this.setupContext);
+    const api = this.api;
+    const setup = () => plugin.setup(this.store, api, this.setupContext);
+    try {
+      const disposable = api instanceof GridApiImpl
+        ? api.captureRegistrations(entry.namespaces, setup) : setup();
+      if (disposable) entry.disposable = disposable;
+    } catch (error) {
+      this.remove(plugin);
+      throw error;
+    }
     const duration = performance.now() - start;
     const storeDebug = (
       this.store as { debug?: { recordPluginTiming(name: string, duration: number): void } }
@@ -60,9 +71,38 @@ export class PluginHost {
       recordPluginTiming(plugin.name, duration);
     }
 
-    if (disposable) {
-      entry.disposable = disposable;
+  }
+
+  /** Release an exact plugin instance after its dependents have been detached. */
+  remove(plugin: GridPlugin): void {
+    const entry = this.plugins.get(plugin.name);
+    if (!entry || entry.plugin !== plugin) return;
+    for (const other of this.plugins.values()) {
+      if (other.plugin.dependencies?.includes(plugin.name)) {
+        throw new Error('Cannot remove ' + plugin.name + ' while required by ' + other.plugin.name);
+      }
     }
+    try {
+      this.release(entry);
+    } finally {
+      this.store.disposePlugin(plugin.name);
+      if (this.api instanceof GridApiImpl) {
+        for (const name of entry.namespaces) this.api.unregister(name);
+      }
+      this.plugins.delete(plugin.name);
+    }
+  }
+
+  private release(entry: PluginEntry): void {
+    const errors: unknown[] = [];
+    for (const cleanup of [...(entry.disposable?.teardown ?? []), () => entry.plugin.dispose?.()]) {
+      try {
+        cleanup();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length) throw errors[0];
   }
 
   destroy(): void {
@@ -73,13 +113,8 @@ export class PluginHost {
 
     for (const entry of entries) {
       try {
-        if (entry.disposable) {
-          for (const fn of entry.disposable.teardown) {
-            fn();
-          }
-        }
-        entry.plugin.dispose?.();
-      } catch (_e) {
+        this.release(entry);
+      } catch {
         // continue destroying other plugins
       }
     }
@@ -105,9 +140,8 @@ export class PluginHost {
   }
 
   getPluginTimings(): Map<string, number> {
-    const storeDebug = (
-      this.store as { debug?: { getPluginTimings(): Map<string, number> } }
-    ).debug;
+    const storeDebug = (this.store as { debug?: { getPluginTimings(): Map<string, number> } })
+      .debug;
     return storeDebug ? storeDebug.getPluginTimings() : getDefaultPluginTimings();
   }
 }

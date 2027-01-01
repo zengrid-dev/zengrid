@@ -1,6 +1,6 @@
 {
   "name": "@zengrid/react",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "React wrapper for ZenGrid high-performance data grid",
   "keywords": [
     "react",
@@ -33,7 +33,7 @@
   "peerDependencies": {
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0",
-    "@zengrid/core": ">=1.6.0"
+    "@zengrid/core": ">=1.7.0"
   },
   "publishConfig": {
     "access": "public"

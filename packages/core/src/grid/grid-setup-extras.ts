@@ -42,7 +42,7 @@ export function installOptionalPlugins(
         enableSlidingWindow: cfg.enableSlidingWindow,
         windowSize: cfg.windowSize,
         pruneThreshold: cfg.pruneThreshold,
-        onLoadMoreRows: options.onLoadMoreRows,
+        onLoadMoreRows: (count) => options.onLoadMoreRows?.(count) ?? Promise.resolve([]),
         onDataPruned: cfg.onDataPruned,
         getViewportModel: () => infiniteScrollViewport,
         getScroller: () => {

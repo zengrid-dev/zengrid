@@ -1,30 +1,18 @@
+import { prepareRowWrite } from '../../data/data-accessor/row-snapshot';
 import { effect, untracked } from '@preact/signals-core';
 import type { GridPlugin, PluginDisposable } from '../../reactive/types';
-import type { CellRef, GridOptions, GridState } from '../../types';
-import type { EventEmitter } from '../../events/event-emitter';
+import type { CellRef } from '../../types';
 import type { GridEvents } from '../../events/grid-events';
-import type { ColumnModel } from '../../features/columns/column-model';
 import { registerEditingActions, type EditingControllers } from './editing-actions';
 import { attachEditingGestures } from './editing-gestures';
 import { EditorManager } from '../../editing/editor-manager';
 import { RowEditorManager } from '../../editing/row-editor-manager';
 import { resolveTotalHeaderHeight } from '../header/header-types';
-import type { GridMutationService } from '../../grid/mutation-contract.types';
 import { createEditSession } from './edit-session';
 import { collectCellWrites } from './cell-write-collector';
 
-export interface EditingPluginOptions {
-  options?: GridOptions;
-  state?: GridState;
-  container?: HTMLElement;
-  events?: EventEmitter<GridEvents>;
-  getColumnModel?: () => ColumnModel | null;
-  getDataAccessor?: () => any;
-  getMutationService?: () => GridMutationService | undefined;
-  isStagedMode?: () => boolean;
-  actor?: string;
-}
-
+import type { EditingPluginOptions } from './options';
+export type { EditingPluginOptions } from './options';
 export function createEditingPlugin(pluginOpts?: EditingPluginOptions): GridPlugin {
   return {
     name: 'editing',
@@ -108,6 +96,7 @@ export function createEditingPlugin(pluginOpts?: EditingPluginOptions): GridPlug
                 (srcRow: number, srcCol: number, val: any) => {
                   const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
                   const viewRow = viewIndices ? viewIndices.indexOf(srcRow) : srcRow;
+                  if (!isStaged()) prepareRowWrite(state.data, srcRow);
                   const rowData = state.data[srcRow];
                   const column = options.columns?.[srcCol];
                   const writeRes = collectCellWrites({
@@ -178,22 +167,28 @@ export function createEditingPlugin(pluginOpts?: EditingPluginOptions): GridPlug
         'editing'
       );
 
-      return {
-        teardown: [
-          () => {
-            for (const unsub of eventUnsubs) unsub();
-            eventUnsubs.length = 0;
-            for (const cleanup of domCleanups) cleanup();
-            domCleanups.length = 0;
-            (controls.row ?? controls.editor)?.destroy?.();
-            controls.session?.end();
-            unwatch?.();
-            controls.session = undefined;
-            controls.editor = null;
-            controls.row = null;
-          },
-        ],
-      };
+      function dispose() {
+        for (const unsub of eventUnsubs) unsub();
+        eventUnsubs.length = 0;
+        for (const cleanup of domCleanups) cleanup();
+        domCleanups.length = 0;
+        (controls.row ?? controls.editor)?.destroy?.();
+        controls.session?.end();
+        unwatch?.();
+        controls.session = undefined;
+        controls.editor = null;
+        controls.row = null;
+      }
+      store.action(
+        'editing:reconfigure',
+        () => {
+          if (!controls.session) return;
+          dispose();
+          store.exec('editing:setup');
+        },
+        'editing'
+      );
+      return { teardown: [dispose] };
     },
   };
 }

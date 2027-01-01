@@ -1,9 +1,12 @@
+import { layoutViewportTop } from '../dom/viewport-insets';
 import type { FilterExpression } from '../../types';
 import type { ColumnLabelResolver, FilterChipActions } from './filter-ui-types';
+import { filterIcon } from '../../rendering/filter-icon';
 import { buildChipDescriptors } from './filter-chip-descriptors';
 
 export class FilterChipBar {
   private chipBar: HTMLElement | null = null;
+  private observer?: ResizeObserver;
 
   constructor(
     private readonly container: HTMLElement,
@@ -18,6 +21,7 @@ export class FilterChipBar {
     chipBar.replaceChildren();
 
     if (chips.length === 0) {
+      this.observer?.disconnect();
       chipBar.style.display = 'none';
       this.updateLayout();
       return;
@@ -40,21 +44,33 @@ export class FilterChipBar {
     clearAllButton.addEventListener('click', () => this.actions.clearAllFilters());
     chipBar.appendChild(clearAllButton);
 
+    // A width or font change can wrap chips without a filter:change event.
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer ??= new ResizeObserver(() => this.updateLayout());
+      this.observer.observe(chipBar);
+    }
+
     this.updateLayout();
   }
 
   destroy(): void {
+    this.observer?.disconnect();
+    this.observer = undefined;
+    const host = this.chipBar?.parentElement;
     this.chipBar?.remove();
     this.chipBar = null;
-    this.updateLayout();
+    if (host) layoutViewportTop(host);
   }
 
   private ensureChipBar(): HTMLElement {
-    if (this.chipBar && this.chipBar.isConnected) return this.chipBar;
-
     const host =
       (this.container.querySelector('.zg-viewport') as HTMLElement | null) ?? this.container;
+    if (this.chipBar?.parentElement === host) return this.chipBar;
+    this.observer?.disconnect();
+    this.chipBar?.remove();
     const chipBar = document.createElement('div');
+    chipBar.setAttribute('role', 'group');
+    chipBar.setAttribute('aria-label', 'Active filters');
     chipBar.className = 'zg-filter-chip-bar';
     chipBar.style.display = 'none';
     host.appendChild(chipBar);
@@ -72,23 +88,15 @@ export class FilterChipBar {
     removeButton.type = 'button';
     removeButton.className = 'zg-filter-chip__remove';
     removeButton.setAttribute('aria-label', `Remove filter ${label}`);
-    removeButton.textContent = 'x';
+    removeButton.append(filterIcon('remove'));
     removeButton.addEventListener('click', remove);
     chip.appendChild(removeButton);
     return chip;
   }
 
   private updateLayout(): void {
-    const scrollContainer = this.container.querySelector(
-      '.zg-scroll-container'
-    ) as HTMLElement | null;
-    const header = this.container.querySelector('.zg-header') as HTMLElement | null;
-    const headerHeight = header?.offsetHeight ?? 0;
-    const chipHeight =
-      this.chipBar && this.chipBar.style.display !== 'none' ? this.chipBar.offsetHeight : 0;
-
-    if (this.chipBar) this.chipBar.style.top = `${headerHeight}px`;
-    if (scrollContainer) scrollContainer.style.top = `${headerHeight + chipHeight}px`;
+    const host = this.chipBar?.parentElement;
+    if (host) layoutViewportTop(host);
   }
 }
 
