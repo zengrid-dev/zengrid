@@ -1,0 +1,42 @@
+{
+  "name": "@zengrid/react",
+  "version": "1.6.0",
+  "description": "React wrapper for ZenGrid high-performance data grid",
+  "keywords": [
+    "react",
+    "grid",
+    "data-grid",
+    "spreadsheet",
+    "virtual-scroll"
+  ],
+  "author": "ZenGrid Team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zengrid-dev/zengrid.git",
+    "directory": "packages/react"
+  },
+  "bugs": {
+    "url": "https://github.com/zengrid-dev/zengrid/issues"
+  },
+  "homepage": "https://github.com/zengrid-dev/zengrid#readme",
+  "main": "./index.cjs.js",
+  "module": "./index.esm.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.esm.js",
+      "require": "./index.cjs.js"
+    }
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0",
+    "@zengrid/core": ">=1.6.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false
+}

@@ -35,7 +35,26 @@ export function parseDate(value: any): Date | null {
  * Parse a string into a Date
  */
 function parseStringDate(str: string): Date | null {
-  // Try ISO format first (YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss)
+  // Try ISO date-only format first (YYYY-MM-DD) as a local calendar day
+  // to avoid UTC-midnight timezone shifts.
+  const isoDateMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDateMatch) {
+    const year = parseInt(isoDateMatch[1], 10);
+    const month = parseInt(isoDateMatch[2], 10) - 1;
+    const day = parseInt(isoDateMatch[3], 10);
+    const date = new Date(year, month, day);
+    if (
+      !isNaN(date.getTime()) &&
+      date.getFullYear() === year &&
+      date.getMonth() === month &&
+      date.getDate() === day
+    ) {
+      return date;
+    }
+    return null;
+  }
+
+  // Try ISO datetime format (YYYY-MM-DDTHH:mm:ss...)
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
     const date = new Date(str);
     if (!isNaN(date.getTime())) {

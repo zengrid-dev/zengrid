@@ -1,23 +1,23 @@
 /**
  * Autofill Manager using Pattern Detection
  *
- * Provides Excel-like smart autofill functionality.
+ * Provides Excel-like smart autofill functionality and typed batch routing
+ * through GridMutationService (`origin: 'autofill'`).
  */
 
 import {
   detectSequence,
-  autofill as autofilfillSequence,
+  autofill as autofillSequence,
   type SequencePattern,
 } from '@zengrid/shared';
+import type { ColumnDef } from '../../types';
+import type { GridCellMutation, GridMutationService } from '../../grid/mutation-contract.types';
+import { commitBatch } from '../../plugins/editing/commit-batch';
+import { collectCellWrites, toEngineMutations } from '../../plugins/editing/cell-write-collector';
+import type { UndoRedoArrayPatch } from '../../plugins/undo-redo/undo-redo-plugin';
 
-/**
- * Autofill direction
- */
-export type AutofillDirection = 'horizontal' | 'vertical';
+export type AutofillDirection = 'horizontal' | 'vertical' | 'up' | 'down' | 'left' | 'right';
 
-/**
- * Autofill preview result
- */
 export interface AutofillPreview {
   values: any[];
   pattern: string;
@@ -25,60 +25,42 @@ export interface AutofillPreview {
   patternType: string;
 }
 
-/**
- * AutofillManager - Smart autofill using pattern detection
- *
- * Detects patterns in source cells and intelligently fills target range.
- * Supports arithmetic sequences (1,2,3), geometric sequences (2,4,8),
- * text patterns ("Item 1", "Item 2"), and more.
- *
- * @example
- * ```typescript
- * const autofill = new AutofillManager();
- *
- * // User selects [1, 2, 3] and drags fill handle
- * const preview = autofill.previewFill([1, 2, 3], 10);
- * // {
- * //   values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
- * //   pattern: 'Linear sequence (+1)',
- * //   confidence: 1.0,
- * //   patternType: 'arithmetic'
- * // }
- *
- * // Apply autofill
- * const filled = autofill.fillRange([1, 2, 3], 10);
- * // [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
- * ```
- */
+export interface AutofillGridApplyOptions {
+  /** Target view-space cells to fill (in fill order). */
+  targets: ReadonlyArray<{ viewRow: number; viewCol: number; value: unknown }>;
+  columns?: readonly ColumnDef[];
+  data?: unknown[];
+  getValue?: (sourceRow: number, dataCol: number) => unknown;
+  mapViewRowToSource?: (viewRow: number) => number;
+  mapViewColToData?: (viewCol: number) => number;
+  mutations?: GridMutationService;
+  staged?: boolean;
+  actor?: string;
+  onBatch?: (batchId: string, arrayPatches: readonly UndoRedoArrayPatch[]) => void;
+}
+
+export interface AutofillApplyResult {
+  readonly batchId: string | null;
+  readonly appliedCount: number;
+  readonly skippedCount: number;
+}
+
 export class AutofillManager {
-  /**
-   * Fill a range based on source cells
-   *
-   * @param sourceValues - Source cell values
-   * @param targetLength - Desired total length of result
-   * @param direction - Fill direction (for future use)
-   * @returns Filled array
-   */
   fillRange(
     sourceValues: any[],
     targetLength: number,
-    _direction: AutofillDirection = 'vertical'
+    direction: AutofillDirection = 'vertical'
   ): any[] {
-    return autofilfillSequence(sourceValues, targetLength);
+    if (sourceValues.length === 0 || targetLength <= 0) return [];
+    const reversed = direction === 'up' || direction === 'left';
+    const input = reversed ? [...sourceValues].reverse() : sourceValues;
+    const filled = autofillSequence(input, targetLength);
+    return reversed ? filled.reverse() : filled;
   }
 
-  /**
-   * Preview autofill before applying
-   *
-   * Shows what will be filled and the detected pattern.
-   *
-   * @param sourceValues - Source cell values
-   * @param targetLength - Desired total length
-   * @returns Preview with values, pattern description, and confidence
-   */
   previewFill(sourceValues: any[], targetLength: number): AutofillPreview {
     const pattern = detectSequence(sourceValues);
-    const values = autofilfillSequence(sourceValues, targetLength);
+    const values = autofillSequence(sourceValues, targetLength);
 
     return {
       values,
@@ -88,88 +70,201 @@ export class AutofillManager {
     };
   }
 
-  /**
-   * Detect pattern in source values
-   *
-   * @param sourceValues - Source cell values
-   * @returns Detected pattern
-   */
   detectPattern(sourceValues: any[]): SequencePattern {
     return detectSequence(sourceValues);
   }
 
-  /**
-   * Check if source values have a detectable pattern
-   *
-   * @param sourceValues - Source cell values
-   * @param minConfidence - Minimum confidence threshold (0-1)
-   * @returns true if pattern detected with sufficient confidence
-   */
   hasPattern(sourceValues: any[], minConfidence: number = 0.7): boolean {
     const pattern = detectSequence(sourceValues);
     return pattern.confidence >= minConfidence && pattern.type !== 'none';
   }
 
-  /**
-   * Get pattern description
-   *
-   * @param sourceValues - Source cell values
-   * @returns Human-readable pattern description
-   */
   getPatternDescription(sourceValues: any[]): string {
-    const pattern = detectSequence(sourceValues);
-    return this.patternToString(pattern);
+    return this.patternToString(detectSequence(sourceValues));
   }
 
-  /**
-   * Fill with custom pattern
-   *
-   * Advanced: directly specify the pattern to use.
-   *
-   * @param sourceValues - Source cell values
-   * @param targetLength - Desired total length
-   * @param pattern - Custom pattern to apply
-   * @returns Filled array
-   */
-  fillWithPattern(sourceValues: any[], targetLength: number, _pattern: SequencePattern): any[] {
-    if (sourceValues.length === 0) return [];
+  fillWithPattern(sourceValues: any[], targetLength: number, pattern: SequencePattern): any[] {
+    if (sourceValues.length === 0 || targetLength <= 0) return [];
     if (targetLength <= sourceValues.length) {
       return sourceValues.slice(0, targetLength);
     }
 
-    // For now, use the standard autofill
-    // In the future, could use pattern-specific generation
-    return autofilfillSequence(sourceValues, targetLength);
+    const result = [...sourceValues];
+    const last = result[result.length - 1];
+
+    switch (pattern.type) {
+      case 'arithmetic': {
+        const step = pattern.step ?? 0;
+        if (typeof last === 'number' && Number.isFinite(last) && Number.isFinite(step)) {
+          for (let i = result.length; i < targetLength; i++) {
+            result.push(result[i - 1] + step);
+          }
+          return result;
+        }
+        return autofillSequence(sourceValues, targetLength);
+      }
+
+      case 'geometric': {
+        const ratio = pattern.ratio ?? 1;
+        if (typeof last === 'number' && Number.isFinite(last) && Number.isFinite(ratio)) {
+          for (let i = result.length; i < targetLength; i++) {
+            const next = result[i - 1] * ratio;
+            result.push(Number.isFinite(next) ? next : last);
+          }
+          return result;
+        }
+        return autofillSequence(sourceValues, targetLength);
+      }
+
+      case 'constant': {
+        for (let i = result.length; i < targetLength; i++) {
+          result.push(last);
+        }
+        return result;
+      }
+
+      case 'text':
+        return autofillSequence(sourceValues, targetLength);
+
+      case 'none':
+      default: {
+        for (let i = result.length; i < targetLength; i++) {
+          result.push(sourceValues[i % sourceValues.length]);
+        }
+        return result;
+      }
+    }
   }
 
   /**
-   * Convert pattern to human-readable string
+   * Apply autofill target writes through the shared cell write pipeline as a
+   * single `origin: 'autofill'` batch (respecting editable, parser, validator,
+   * valueSetter veto/siblings, and staged mode immutability).
    */
+  applyToGrid(opts: AutofillGridApplyOptions): AutofillApplyResult {
+    const {
+      targets,
+      columns,
+      data,
+      getValue,
+      mapViewRowToSource,
+      mapViewColToData,
+      mutations,
+      staged = false,
+      actor = 'user',
+      onBatch,
+    } = opts;
+
+    const engineMutations: GridCellMutation[] = [];
+    const arrayPatches: UndoRedoArrayPatch[] = [];
+    const arrayCommits: Array<() => void> = [];
+    let appliedCount = 0;
+    let skippedCount = 0;
+
+    for (const t of targets) {
+      const sourceRow = mapViewRowToSource
+        ? mapViewRowToSource(t.viewRow)
+        : mutations
+          ? mutations.coords.viewToSourceRow(t.viewRow)
+          : t.viewRow;
+      const dataCol = mapViewColToData ? mapViewColToData(t.viewCol) : t.viewCol;
+      const column = columns?.[dataCol];
+      if (column?.editable === false || mutations?.coords.columnBindings?.slot(dataCol) === null) {
+        skippedCount++;
+        continue;
+      }
+
+      const rowData = data?.[sourceRow];
+      const oldValue = getValue
+        ? getValue(sourceRow, dataCol)
+        : Array.isArray(rowData)
+          ? rowData[dataCol]
+          : undefined;
+
+      let parsedValue = t.value;
+      if (column?.valueParser) {
+        parsedValue = column.valueParser({
+          row: sourceRow,
+          field: column.field,
+          newValue: t.value,
+          oldValue,
+          data: rowData,
+        });
+      }
+
+      if (column?.validator) {
+        const valid = column.validator({
+          value: parsedValue,
+          oldValue,
+          row: sourceRow,
+          col: dataCol,
+          field: column.field,
+          data: rowData,
+        });
+        if (
+          valid === false ||
+          typeof valid === 'string' ||
+          (typeof valid === 'object' && valid !== null && valid.valid === false)
+        ) {
+          skippedCount++;
+          continue;
+        }
+      }
+
+      const res = collectCellWrites({
+        rowData, dataCol,
+        column,
+        value: parsedValue,
+        columns,
+        oldValue,
+        sourceRow,
+        staged,
+        bindings: mutations?.coords.columnBindings,
+        resolveField: mutations ? (c) => mutations.coords.resolveField(c) : undefined,
+      });
+      if (res.mode === 'skip') {
+        skippedCount++;
+        continue;
+      }
+
+      if (mutations) {
+        const rowId = mutations.coords.resolveRowId(sourceRow, 'source');
+        if (rowId !== null) {
+          const converted = toEngineMutations(res.writes, sourceRow, rowId, mutations);
+          engineMutations.push(...converted.engineMutations);
+          arrayPatches.push(...converted.arrayPatches);
+        }
+      }
+
+      if (!staged) arrayCommits.push(res.commitToArray);
+      appliedCount++;
+    }
+
+    const batchId = commitBatch(mutations, engineMutations, { origin: 'autofill', actor },
+      arrayCommits, arrayPatches, onBatch);
+    if (batchId === false) {
+      return { batchId: null, appliedCount: 0, skippedCount: skippedCount + appliedCount };
+    }
+    return { batchId, appliedCount, skippedCount };
+  }
+
   private patternToString(pattern: SequencePattern): string {
     switch (pattern.type) {
       case 'arithmetic':
-        if (pattern.step === 1) {
-          return 'Linear sequence (+1)';
-        } else if (pattern.step === -1) {
-          return 'Linear sequence (-1)';
-        } else if (pattern.step !== undefined) {
+        if (pattern.step === 1) return 'Linear sequence (+1)';
+        if (pattern.step === -1) return 'Linear sequence (-1)';
+        if (pattern.step !== undefined) {
           return `Linear sequence (${pattern.step > 0 ? '+' : ''}${pattern.step})`;
-        } else {
-          return 'Linear sequence';
         }
-
+        return 'Linear sequence';
       case 'geometric':
         return `Geometric sequence (×${pattern.ratio})`;
-
       case 'text':
         return `Text pattern: ${pattern.template}`;
-
       case 'constant':
         return 'Repeat value';
-
       case 'none':
         return 'No pattern detected';
-
       default:
         return 'Unknown pattern';
     }

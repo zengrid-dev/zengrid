@@ -18,10 +18,11 @@ import { SegmentTree, AggregationType } from '@zengrid/shared';
 import type { HeightProvider, HeightChangeCallback } from './height-provider.interface';
 
 export class SegmentTreeHeightProvider implements HeightProvider {
-  private tree: SegmentTree<number>;
+  private tree: SegmentTree<number> | null;
   private heights: number[];
   private subscribers: Set<HeightChangeCallback>;
   private rowCount: number;
+  private defaultHeight: number;
 
   /**
    * Creates a new SegmentTreeHeightProvider
@@ -37,6 +38,7 @@ export class SegmentTreeHeightProvider implements HeightProvider {
     }
 
     this.rowCount = rowCount;
+    this.defaultHeight = defaultHeight;
     this.heights = new Array(rowCount).fill(defaultHeight);
     this.subscribers = new Set();
 
@@ -75,7 +77,7 @@ export class SegmentTreeHeightProvider implements HeightProvider {
       return 0;
     }
     // Sum of heights from 0 to index-1
-    return this.tree.query(0, index - 1);
+    return this.tree!.query(0, index - 1);
   }
 
   /**
@@ -84,7 +86,7 @@ export class SegmentTreeHeightProvider implements HeightProvider {
    * @complexity O(log n)
    */
   getTotalHeight(): number {
-    if (this.rowCount === 0) {
+    if (this.rowCount === 0 || !this.tree) {
       return 0;
     }
     return this.tree.query(0, this.rowCount - 1);
@@ -98,7 +100,7 @@ export class SegmentTreeHeightProvider implements HeightProvider {
    * @complexity O(log n) - binary search with O(log n) getOffset queries
    */
   findIndexAtOffset(offset: number): number {
-    if (offset <= 0) {
+    if (offset <= 0 || this.rowCount === 0) {
       return 0;
     }
 
@@ -145,7 +147,7 @@ export class SegmentTreeHeightProvider implements HeightProvider {
     }
 
     this.heights[index] = height;
-    this.tree.update(index, height);
+    this.tree!.update(index, height);
 
     // Notify subscribers
     this.notifySubscribers(index, height);
@@ -175,7 +177,7 @@ export class SegmentTreeHeightProvider implements HeightProvider {
       const oldHeight = this.heights[index];
       if (oldHeight !== height) {
         this.heights[index] = height;
-        this.tree.update(index, height);
+        this.tree!.update(index, height);
         changedRows.push({ row: index, height });
       }
     }
@@ -211,6 +213,36 @@ export class SegmentTreeHeightProvider implements HeightProvider {
         console.error('SegmentTreeHeightProvider: Error in subscriber callback:', error);
       }
     }
+  }
+
+  /**
+   * Resize the provider to a new row count (supports 0, grow, and shrink)
+   */
+  setRowCount(rowCount: number, defaultHeight?: number): void {
+    if (rowCount < 0) {
+      throw new RangeError('Row count must be non-negative');
+    }
+    if (rowCount === this.rowCount) {
+      return;
+    }
+    const fill = defaultHeight ?? this.defaultHeight;
+    if (fill < 0) {
+      throw new RangeError('Default height must be non-negative');
+    }
+    if (rowCount < this.rowCount) {
+      this.heights.length = rowCount;
+    } else {
+      while (this.heights.length < rowCount) {
+        this.heights.push(fill);
+      }
+    }
+    this.rowCount = rowCount;
+    this.tree = rowCount === 0
+      ? null
+      : new SegmentTree({
+          values: this.heights,
+          type: AggregationType.SUM,
+        });
   }
 
   /**

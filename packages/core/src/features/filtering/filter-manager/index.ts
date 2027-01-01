@@ -46,7 +46,13 @@ export class FilterManager {
       options.columns,
       options.events,
       () => this.exporter.getFieldFilterState(),
-      () => this.exporter.getFilterExport()
+      () => this.exporter.getFilterExport(),
+      (rowCount?: number) => {
+        const effectiveRowCount = rowCount ?? options.rowCount;
+        return effectiveRowCount !== undefined
+          ? this.optimizer.getVisibleRows(effectiveRowCount).length
+          : 0;
+      }
     );
 
     this.optimizer = new FilterOptimizer(
@@ -151,8 +157,8 @@ export class FilterManager {
 
   // ==================== Query Methods ====================
 
-  async applyFilter(filter: FilterQuery | FilterModel[] | null): Promise<void> {
-    return this.query.applyFilter(filter);
+  async applyFilter(filter: FilterQuery | FilterModel[] | null, rowCount?: number): Promise<void> {
+    return this.query.applyFilter(filter, rowCount);
   }
 
   getCurrentExpression(): FilterExpression | null {

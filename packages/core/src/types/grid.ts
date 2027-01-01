@@ -20,6 +20,7 @@ import type { DataLoadRequest, DataLoadResponse } from './data';
 import type { PaginationConfig } from './pagination';
 import type { LoadingConfig } from './loading';
 import type { ZenGridTheme, PartialTheme } from '../theming/theme.interface';
+import type { DataRow, RowId, RowVersion, SchemaDefinition } from '@zengrid/engine';
 
 /**
  * Undo / redo history configuration (see `GridOptions.undoRedo`).
@@ -52,6 +53,19 @@ export interface GridOptions {
   rowHeight: number | number[]; // Uniform or variable row heights
   colWidth: number | number[]; // Uniform or variable column widths
   columns?: ColumnDef[];
+
+  /** Optional stable instance identifier for the per-grid ZenGridEngine. */
+  instanceId?: string;
+  /** Resolve a stable primitive or composite RowId independent of view order. */
+  getRowId?: (row: ReadonlyArray<unknown> | DataRow, rowIndex: number) => RowId;
+  /** Resolve an optimistic concurrency version token for a row. */
+  getRowVersion?: (row: ReadonlyArray<unknown> | DataRow) => RowVersion | undefined;
+  /** Optional engine schema definition for validation, aliases, and PII policy. */
+  schema?: SchemaDefinition;
+  /** SparseDataPlane page size for remote/eviction-friendly paging (default 256). */
+  dataPageSize?: number;
+  /** SparseDataPlane LRU max resident pages (default 64). */
+  dataMaxPages?: number;
 
   /**
    * Row-span layout provider. Drives which cells merge vertically (anchors drawn

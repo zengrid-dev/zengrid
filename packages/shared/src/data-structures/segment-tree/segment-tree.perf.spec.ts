@@ -28,8 +28,49 @@ const BYTES_PER_NUMBER = 8;
 function estimateSegmentTreeMemory(size: number): number {
   const treeSize = SegmentTreeUtils.getTreeSize(size);
 
-  // SegmentTree stores the source array plus tree and lazy arrays.
-  return (size + treeSize + treeSize) * BYTES_PER_NUMBER;
+  // SegmentTree stores tree, lazy, and hasLazy (Uint8Array); input array is not retained.
+  return treeSize * (BYTES_PER_NUMBER * 2 + Uint8Array.BYTES_PER_ELEMENT);
+}
+
+function measureRetainedTreeMemory(
+  name: string,
+  dataset: string,
+  size: number,
+  count: number
+): { result: BenchmarkResult; sizes: number[] } {
+  const values = Array(size).fill(1);
+  // Warm up constructor and JIT paths outside the measured window.
+  const warmup = new SegmentTree({ values, type: AggregationType.SUM });
+  void warmup.size;
+
+  if (global.gc) {
+    global.gc();
+    global.gc();
+  }
+
+  const memBefore = process.memoryUsage().heapUsed;
+  const start = performance.now();
+  const trees: SegmentTree<number>[] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    trees[i] = new SegmentTree({ values, type: AggregationType.SUM });
+  }
+  const end = performance.now();
+
+  if (global.gc) {
+    global.gc();
+    global.gc();
+  }
+
+  const memAfter = process.memoryUsage().heapUsed;
+  const sizes = [trees[0].size, trees[count - 1].size];
+  const result: BenchmarkResult = {
+    operation: name,
+    dataset,
+    time: (end - start) / count,
+    memory: (memAfter - memBefore) / count,
+  };
+  results.push(result);
+  return { result, sizes };
 }
 
 function benchmark(name: string, dataset: string, fn: () => void, iterations = 1): BenchmarkResult {
@@ -650,28 +691,30 @@ describe('SegmentTree Performance Benchmarks', () => {
   describe('Memory Efficiency', () => {
     it('should measure memory for small tree', () => {
       const SIZE = 1000;
-      const result = benchmark('Memory: 1K elements', 'Memory Efficiency', () => {
-        const tree = new SegmentTree({
-          values: Array(SIZE).fill(1),
-          type: AggregationType.SUM,
-        });
-        expect(tree.size).toBe(SIZE);
-      });
+      const BATCH = 64;
+      const { result, sizes } = measureRetainedTreeMemory(
+        'Memory: 1K elements',
+        'Memory Efficiency',
+        SIZE,
+        BATCH
+      );
 
+      expect(sizes).toEqual([SIZE, SIZE]);
       const estimatedBytes = estimateSegmentTreeMemory(SIZE);
-      expect(result.memory).toBeLessThan(Math.max(estimatedBytes * 2, 100 * 1024));
+      expect(result.memory).toBeLessThan(estimatedBytes * 2);
     });
 
     it('should measure memory for large tree', () => {
       const SIZE = 100000;
-      const result = benchmark('Memory: 100K elements', 'Memory Efficiency', () => {
-        const tree = new SegmentTree({
-          values: Array(SIZE).fill(1),
-          type: AggregationType.SUM,
-        });
-        expect(tree.size).toBe(SIZE);
-      });
+      const BATCH = 2;
+      const { result, sizes } = measureRetainedTreeMemory(
+        'Memory: 100K elements',
+        'Memory Efficiency',
+        SIZE,
+        BATCH
+      );
 
+      expect(sizes).toEqual([SIZE, SIZE]);
       const estimatedBytes = estimateSegmentTreeMemory(SIZE);
       expect(result.memory).toBeLessThan(estimatedBytes * 2);
     });

@@ -4,6 +4,7 @@ import type {
   CellRange,
   CellPosition,
   ColumnDef,
+  ValueGetterParams,
   GridOptions,
   GridEvents,
   GridState,
@@ -33,6 +34,8 @@ import type {
   CellRenderer,
   CellEditor,
   HeaderRenderer,
+  ValidationResult,
+  GridEngineSignals,
 } from '@zengrid/core';
 
 export type {
@@ -40,6 +43,7 @@ export type {
   CellRange,
   CellPosition,
   ColumnDef,
+  ValueGetterParams,
   GridOptions,
   GridEvents,
   GridState,
@@ -69,6 +73,8 @@ export type {
   CellRenderer,
   CellEditor,
   HeaderRenderer,
+  ValidationResult,
+  GridEngineSignals,
 };
 
 export interface ZenCellTemplateContext {
@@ -84,7 +90,10 @@ export interface ZenEditorTemplateContext {
   $implicit: any;
   value: any;
   cell: CellRef;
+  column?: ColumnDef;
+  row?: any;
   onComplete: (value: any) => void;
+  onCancel: () => void;
   onChange: (value: any) => void;
 }
 
@@ -94,12 +103,15 @@ export interface ZenHeaderTemplateContext {
   sortState: 'asc' | 'desc' | null;
 }
 
-export interface ZenGridConfig {
-  [key: string]: any;
-}
+export type ZenGridConfig = Partial<GridOptions>;
 
 export type RendererInput = string | CellRenderer | TemplateRef<ZenCellTemplateContext> | Type<any>;
-export type EditorInput = string | CellEditor | TemplateRef<ZenEditorTemplateContext> | Type<any>;
+export type EditorInput =
+  | string
+  | CellEditor
+  | (new () => CellEditor)
+  | TemplateRef<ZenEditorTemplateContext>
+  | Type<any>;
 export type HeaderRendererInput =
   | string
   | HeaderRenderer

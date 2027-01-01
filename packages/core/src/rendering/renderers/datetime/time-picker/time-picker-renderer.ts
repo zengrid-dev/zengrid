@@ -88,10 +88,15 @@ function formatTimeDisplay(
   return result + suffix;
 }
 
+function toTotalSeconds(value: TimeValue): number {
+  return value.hours * 3600 + value.minutes * 60 + (value.seconds ?? 0);
+}
+
 /**
  * TimePickerRenderer - Renders an interactive time picker
  */
 export class TimePickerRenderer implements CellRenderer {
+  readonly cacheable = false;
   private options: ResolvedTimePickerOptions;
   private instances: WeakMap<
     HTMLElement,
@@ -206,6 +211,7 @@ export class TimePickerRenderer implements CellRenderer {
     const hoursInput = document.createElement('input');
     hoursInput.type = 'number';
     hoursInput.className = 'zg-datetime-time-input';
+    hoursInput.dataset['part'] = 'hours';
     hoursInput.min = this.options.format === '12h' ? '1' : '0';
     hoursInput.max = this.options.format === '12h' ? '12' : '23';
     hoursInput.value = value
@@ -227,6 +233,7 @@ export class TimePickerRenderer implements CellRenderer {
     const minutesInput = document.createElement('input');
     minutesInput.type = 'number';
     minutesInput.className = 'zg-datetime-time-input';
+    minutesInput.dataset['part'] = 'minutes';
     minutesInput.min = '0';
     minutesInput.max = '59';
     minutesInput.step = String(this.options.minuteStep);
@@ -244,6 +251,7 @@ export class TimePickerRenderer implements CellRenderer {
       const secondsInput = document.createElement('input');
       secondsInput.type = 'number';
       secondsInput.className = 'zg-datetime-time-input';
+      secondsInput.dataset['part'] = 'seconds';
       secondsInput.min = '0';
       secondsInput.max = '59';
       secondsInput.value =
@@ -273,6 +281,76 @@ export class TimePickerRenderer implements CellRenderer {
     return container;
   }
 
+  private readTimeFromPopup(popup: HTMLElement): TimeValue | null {
+    const hoursEl = popup.querySelector('input[data-part="hours"]') as HTMLInputElement | null;
+    const minutesEl = popup.querySelector('input[data-part="minutes"]') as HTMLInputElement | null;
+    const secondsEl = popup.querySelector('input[data-part="seconds"]') as HTMLInputElement | null;
+    const ampmEl = popup.querySelector('.zg-datetime-time-ampm') as HTMLSelectElement | null;
+    if (!hoursEl || !minutesEl) return null;
+
+    let hours = Number.parseInt(hoursEl.value, 10);
+    const minutes = Number.parseInt(minutesEl.value, 10);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+
+    if (this.options.format === '12h') {
+      if (hours < 1 || hours > 12) return null;
+      const isPm = ampmEl?.value === 'PM';
+      if (isPm && hours < 12) hours += 12;
+      if (!isPm && hours === 12) hours = 0;
+    } else if (hours < 0 || hours > 23) {
+      return null;
+    }
+
+    if (minutes < 0 || minutes > 59) return null;
+
+    let seconds: number | undefined;
+    if (this.options.showSeconds && secondsEl) {
+      const parsedSec = Number.parseInt(secondsEl.value, 10);
+      if (Number.isFinite(parsedSec)) {
+        if (parsedSec < 0 || parsedSec > 59) return null;
+        seconds = parsedSec;
+      } else {
+        seconds = 0;
+      }
+    }
+
+    return { hours, minutes, seconds };
+  }
+
+  private isWithinConstraints(value: TimeValue): boolean {
+    const total = toTotalSeconds(value);
+    const min = this.options.minTime ? parseTimeValue(this.options.minTime) : null;
+    const max = this.options.maxTime ? parseTimeValue(this.options.maxTime) : null;
+    if (min && total < toTotalSeconds(min)) return false;
+    if (max && total > toTotalSeconds(max)) return false;
+    return true;
+  }
+
+  private syncTimeInputs(popup: HTMLElement, value: TimeValue | null): void {
+    const hoursEl = popup.querySelector('input[data-part="hours"]') as HTMLInputElement | null;
+    const minutesEl = popup.querySelector('input[data-part="minutes"]') as HTMLInputElement | null;
+    const secondsEl = popup.querySelector('input[data-part="seconds"]') as HTMLInputElement | null;
+    const ampmEl = popup.querySelector('.zg-datetime-time-ampm') as HTMLSelectElement | null;
+    if (hoursEl) {
+      hoursEl.value = value
+        ? String(this.options.format === '12h' ? value.hours % 12 || 12 : value.hours).padStart(
+            2,
+            '0'
+          )
+        : '';
+    }
+    if (minutesEl) {
+      minutesEl.value = value ? String(value.minutes).padStart(2, '0') : '';
+    }
+    if (secondsEl) {
+      secondsEl.value =
+        value?.seconds !== undefined ? String(value.seconds).padStart(2, '0') : '';
+    }
+    if (ampmEl && value) {
+      ampmEl.value = value.hours >= 12 ? 'PM' : 'AM';
+    }
+  }
+
   private setupEventHandlers(instance: any): void {
     const { container, trigger, popup } = instance;
 
@@ -292,7 +370,32 @@ export class TimePickerRenderer implements CellRenderer {
       }
     };
 
+    const handleTimeChange = () => {
+      if (instance.isDestroyed) return;
+      const next = this.readTimeFromPopup(popup);
+      if (!next || !this.isWithinConstraints(next)) return;
+
+      instance.currentValue = next;
+      const textSpan = trigger.querySelector('.zg-datetime-trigger-text');
+      if (textSpan) {
+        textSpan.textContent = formatTimeDisplay(
+          next,
+          this.options.format,
+          this.options.showSeconds
+        );
+        textSpan.classList.remove('placeholder');
+      }
+      this.options.onChange?.(next, instance.params);
+    };
+
     trigger.addEventListener('click', handleClick);
+    const controls = Array.from(
+      popup.querySelectorAll('input, select')
+    ) as Array<HTMLInputElement | HTMLSelectElement>;
+    for (const control of controls) {
+      control.addEventListener('change', handleTimeChange);
+      control.addEventListener('input', handleTimeChange);
+    }
 
     const cleanupKeyboard = setupDatetimeKeyboard(container, {
       onEscape: () => this.popupManager.close(popup),
@@ -300,6 +403,10 @@ export class TimePickerRenderer implements CellRenderer {
 
     instance.cleanup = () => {
       trigger.removeEventListener('click', handleClick);
+      for (const control of controls) {
+        control.removeEventListener('change', handleTimeChange);
+        control.removeEventListener('input', handleTimeChange);
+      }
       cleanupKeyboard();
     };
   }
@@ -314,6 +421,7 @@ export class TimePickerRenderer implements CellRenderer {
     const newValue = parseTimeValue(params.value);
     instance.currentValue = newValue;
     instance.params = params;
+    this.syncTimeInputs(instance.popup, newValue);
 
     const textSpan = instance.trigger.querySelector('.zg-datetime-trigger-text');
     if (textSpan) {

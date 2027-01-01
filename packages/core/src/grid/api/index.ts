@@ -20,3 +20,5 @@ export { createSelectionApi } from './selection-api';
 export type { SelectionApi } from './selection-api';
 export { createUndoRedoApi } from './undo-redo-api';
 export type { UndoRedoApi, UndoRedoChange } from './undo-redo-api';
+export { createAutofillApi } from './autofill-api';
+export type { AutofillApi, GridAutofillApplyOptions } from './autofill-api';

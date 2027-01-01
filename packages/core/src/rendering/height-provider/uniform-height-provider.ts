@@ -65,6 +65,13 @@ export class UniformHeightProvider implements HeightProvider {
     return Math.floor(offset / this.rowHeight);
   }
 
+  setRowCount(rowCount: number): void {
+    if (rowCount < 0) {
+      throw new RangeError('Row count must be non-negative');
+    }
+    this.rowCount = rowCount;
+  }
+
   get length(): number {
     return this.rowCount;
   }

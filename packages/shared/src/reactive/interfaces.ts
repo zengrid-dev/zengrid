@@ -122,46 +122,6 @@ export interface IBatchManager<E> {
 }
 
 // ========================================
-// EventDelegator Interface
-// ========================================
-
-/**
- * Event handler types
- */
-export interface IElementEventHandlers {
-  onClick?: (event: MouseEvent) => void;
-  onDblClick?: (event: MouseEvent) => void;
-  onMouseDown?: (event: MouseEvent) => void;
-  onMouseUp?: (event: MouseEvent) => void;
-  onMouseEnter?: (event: MouseEvent) => void;
-  onMouseLeave?: (event: MouseEvent) => void;
-  onContextMenu?: (event: MouseEvent) => void;
-  onFocus?: (event: FocusEvent) => void;
-  onBlur?: (event: FocusEvent) => void;
-}
-
-/**
- * Event delegator options
- */
-export interface IEventDelegatorOptions {
-  idAttribute?: string;
-  customEvents?: Record<string, { domEvent: string; useCapture: boolean }>;
-}
-
-/**
- * Event delegation for thousands of elements
- */
-export interface IEventDelegator {
-  registerElement(elementId: string, handlers: IElementEventHandlers): void;
-  unregisterElement(elementId: string): void;
-  updateElement(elementId: string, handlers: IElementEventHandlers, merge?: boolean): void;
-  isRegistered(elementId: string): boolean;
-  getAllRegisteredIds(): string[];
-  getRegisteredCount(): number;
-  destroy(): void;
-}
-
-// ========================================
 // ObjectPool Interface
 // ========================================
 
@@ -233,24 +193,4 @@ export interface IBatchProcessor<T> {
   size(): number;
   isIdle(): boolean;
   destroy(): void;
-}
-
-// ========================================
-// EventHandlerRegistry Interface
-// ========================================
-
-/**
- * Event handler storage and lookup
- */
-export interface IEventHandlerRegistry {
-  register(elementId: string, handlers: IElementEventHandlers): void;
-  unregister(elementId: string): void;
-  update(elementId: string, handlers: IElementEventHandlers, merge: boolean): void;
-  get(elementId: string): IElementEventHandlers | undefined;
-  getHandler(
-    elementId: string,
-    handlerName: keyof IElementEventHandlers
-  ): ((event: any) => void) | undefined;
-  size(): number;
-  clear(): void;
 }

@@ -154,6 +154,8 @@ export class DropdownRenderer implements CellRenderer {
       {
         searchable: this.options.searchable,
         multiSelect: this.options.multiSelect,
+        multiSelectDisplay: this.options.multiSelectDisplay,
+        placeholder: this.options.placeholder,
         caseSensitiveSearch: this.options.caseSensitiveSearch,
         onChange: this.options.onChange,
       },
@@ -169,6 +171,8 @@ export class DropdownRenderer implements CellRenderer {
   update(element: HTMLElement, params: RenderParams): void {
     const container = element.querySelector('.zg-dropdown-wrapper') as HTMLElement;
     if (!container) return;
+
+    this.eventManager.updateParams(container, params);
 
     const trigger = container.querySelector('.zg-dropdown-trigger') as HTMLElement;
     const menu =

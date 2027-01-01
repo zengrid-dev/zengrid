@@ -528,4 +528,128 @@ describe('DisjointSet', () => {
       expect(memory).toBe(1000 * 32 * 3);
     });
   });
+
+  describe('Custom equalityFn and colliding hashes', () => {
+    it('should distinguish distinct elements that share the same custom hash', () => {
+      interface Item {
+        id: number;
+        bucket: string;
+      }
+
+      const ds = new DisjointSet<Item>({
+        hashFn: (item) => item.bucket,
+        equalityFn: (a, b) => a.id === b.id,
+      });
+
+      const a = { id: 1, bucket: 'same' };
+      const b = { id: 2, bucket: 'same' };
+      const c = { id: 3, bucket: 'same' };
+      const aDup = { id: 1, bucket: 'same' };
+
+      ds.makeSet(a);
+      ds.makeSet(b);
+      ds.makeSet(c);
+      ds.makeSet(aDup);
+
+      expect(ds.size).toBe(3);
+      expect(ds.numSets).toBe(3);
+      expect(ds.has({ id: 1, bucket: 'same' })).toBe(true);
+      expect(ds.has({ id: 99, bucket: 'same' })).toBe(false);
+      expect(ds.connected(a, b)).toBe(false);
+
+      expect(ds.union(a, b)).toBe(true);
+      expect(ds.connected(aDup, b)).toBe(true);
+      expect(ds.connected(a, c)).toBe(false);
+      expect(ds.getSetSize(a)).toBe(2);
+      expect(ds.getSetSize(c)).toBe(1);
+      expect(ds.getSet(a).map((x) => x.id).sort()).toEqual([1, 2]);
+      expect(ds.find({ id: 2, bucket: 'same' })?.id).toBe(ds.find(a)?.id);
+      expect(ds.getSets().size).toBe(2);
+
+      // Remove root and non-root while colliding siblings remain intact
+      expect(ds.remove({ id: 1, bucket: 'same' })).toBe(true);
+      expect(ds.size).toBe(2);
+      expect(ds.has(a)).toBe(false);
+      expect(ds.has(b)).toBe(true);
+      expect(ds.has(c)).toBe(true);
+      expect(ds.getSetSize(b)).toBe(1);
+      expect(ds.connected(b, c)).toBe(false);
+
+      expect(ds.remove({ id: 99, bucket: 'same' })).toBe(false);
+      expect(ds.remove(b)).toBe(true);
+      expect(ds.size).toBe(1);
+      expect(ds.has(c)).toBe(true);
+    });
+
+    it('should honor custom equalityFn distinguishing -0 and +0 when hash collides', () => {
+      const ds = new DisjointSet<number>({
+        hashFn: () => 0,
+        equalityFn: Object.is,
+      });
+
+      ds.makeSet(0);
+      ds.makeSet(-0);
+
+      expect(ds.size).toBe(2);
+      expect(ds.connected(0, -0)).toBe(false);
+      expect(ds.union(0, -0)).toBe(true);
+      expect(ds.connected(0, -0)).toBe(true);
+      expect(ds.remove(-0)).toBe(true);
+      expect(ds.has(0)).toBe(true);
+      expect(ds.has(-0)).toBe(false);
+    });
+
+    it('should support default NaN and -0 SameValueZero semantics without custom equalityFn', () => {
+      const ds = new DisjointSet<number>();
+
+      ds.makeSet(NaN);
+      ds.makeSet(NaN);
+      ds.makeSet(-0);
+      ds.makeSet(0);
+
+      expect(ds.size).toBe(2);
+      expect(ds.has(NaN)).toBe(true);
+      expect(ds.has(-0)).toBe(true);
+      expect(ds.has(0)).toBe(true);
+      expect(ds.union(NaN, 0)).toBe(true);
+      expect(ds.connected(NaN, -0)).toBe(true);
+      expect(ds.getSetSize(NaN)).toBe(2);
+      expect(ds.remove(NaN)).toBe(true);
+      expect(ds.has(NaN)).toBe(false);
+      expect(ds.has(0)).toBe(true);
+    });
+
+    it('should honor custom equalityFn that treats NaN values as equal under colliding hashes', () => {
+      const ds = new DisjointSet<number>({
+        hashFn: () => 'const',
+        equalityFn: (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b)),
+      });
+
+      ds.makeSet(NaN);
+      ds.makeSet(NaN);
+      ds.makeSet(1);
+
+      expect(ds.size).toBe(2);
+      expect(ds.has(NaN)).toBe(true);
+      expect(ds.connected(NaN, 1)).toBe(false);
+      expect(ds.union(NaN, 1)).toBe(true);
+      expect(ds.connected(NaN, 1)).toBe(true);
+    });
+
+    it('should compute getStats without stack overflow for >150k sets', () => {
+      const count = 160_000;
+      const ds = new DisjointSet<number>();
+      for (let i = 0; i < count; i++) {
+        ds.makeSet(i);
+      }
+      ds.union(0, 1);
+      ds.union(1, 2);
+
+      const stats = ds.getStats();
+      expect(stats.totalElements).toBe(count);
+      expect(stats.numSets).toBe(count - 2);
+      expect(stats.largestSetSize).toBe(3);
+      expect(stats.averageSetSize).toBeCloseTo(count / (count - 2), 6);
+    });
+  });
 });

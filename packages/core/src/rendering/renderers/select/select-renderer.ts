@@ -86,6 +86,7 @@ export interface SelectRendererOptions {
  * ```
  */
 export class SelectRenderer implements CellRenderer {
+  readonly cacheable = false;
   private options: Required<Omit<SelectRendererOptions, 'placeholder' | 'onChange'>> & {
     placeholder?: string;
     onChange?: (value: any, params: RenderParams) => void;

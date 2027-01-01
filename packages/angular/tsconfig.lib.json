@@ -18,7 +18,8 @@
     "baseUrl": ".",
     "paths": {
       "@zengrid/core": ["../core/src/index.ts"],
-      "@zengrid/shared": ["../shared/src/index.ts"]
+      "@zengrid/shared": ["../shared/src/index.ts"],
+      "@zengrid/engine": ["../engine/src/index.ts"]
     }
   },
   "angularCompilerOptions": {
@@ -27,5 +28,5 @@
     "enableResourceInlining": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.spec.ts"]
+  "exclude": ["src/**/*.spec.ts", "src/test-setup.ts"]
 }

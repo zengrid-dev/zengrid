@@ -30,9 +30,9 @@ export function openFilterPopup(options: FilterPopupOptions): FilterPopupHandle 
     dataCol: options.dataCol,
   });
 
-  const popup = document.createElement('div');
-  popup.className = 'zg-filter-popup';
-  applyPart('popup', popup);
+  const rawPopup = document.createElement('div');
+  rawPopup.className = 'zg-filter-popup';
+  const popup = applyPart('popup', rawPopup);
   applyTokens(popup, options.customization?.tokens);
 
   const header = createHeader(options, applyPart);
@@ -126,9 +126,10 @@ export function openFilterPopup(options: FilterPopupOptions): FilterPopupHandle 
   const matchControl = createMatchControl(options.existing?.logic ?? 'AND', applyPart);
   popup.appendChild(matchControl.row);
 
-  const conditionsContainer = document.createElement('div');
-  conditionsContainer.className = 'zg-filter-popup__conditions';
-  popup.appendChild(applyPart('conditions', conditionsContainer));
+  const rawConditionsContainer = document.createElement('div');
+  rawConditionsContainer.className = 'zg-filter-popup__conditions';
+  const conditionsContainer = applyPart('conditions', rawConditionsContainer);
+  popup.appendChild(conditionsContainer);
 
   const conditionRows: ConditionRow[] = [];
   let activeRow: ConditionRow | null = null;

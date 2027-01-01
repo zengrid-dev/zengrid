@@ -1,7 +1,12 @@
 import { buildQueryState, buildRangeQueryPaginationState } from '../features/query/query-state';
 import { getQueryStateSignature } from '../features/query/query-signature';
 import type { DataLoadRequest, DataLoadResponse, QueryState } from '../types';
-import { OperationModeManager, type OperationModeConfig } from '@zengrid/shared';
+import {
+  LRUCache,
+  OperationModeManager,
+  PagedChunkStore,
+  type OperationModeConfig,
+} from '@zengrid/shared';
 import type { EventEmitter } from '../events/event-emitter';
 import type { GridEvents } from '../events/grid-events';
 
@@ -33,6 +38,16 @@ export interface DataManagerOptions {
    * Data operation mode configuration
    */
   modeConfig: OperationModeConfig<(request: DataLoadRequest) => Promise<DataLoadResponse>>;
+
+  /**
+   * Rows per sparse chunk page in backend mode (default: 256)
+   */
+  pageSize?: number;
+
+  /**
+   * Maximum unpinned pages retained in backend sparse storage (default: 64)
+   */
+  maxPages?: number;
 }
 
 /**
@@ -88,13 +103,16 @@ export class DataManager extends OperationModeManager<
   private rowCount: number;
   private events?: EventEmitter<GridEvents>;
   private data: any[][] = [];
-  private cachedRanges: Map<string, any[][]> = new Map();
+  private backendStore: PagedChunkStore<any[]> | null = null;
+  private cachedRanges: LRUCache<string, any[][]>;
   private totalRows: number = 0;
   private pendingRequests: Map<string, Promise<void>> = new Map();
   private requestControllers: Map<string, AbortController> = new Map();
-  private isLoading: boolean = false;
+  private activeControllers: Set<AbortController> = new Set();
+  private activeLoadStartTime: number = 0;
   private maxCacheSize: number = 100; // Maximum cached ranges
   private requestSequence: number = 0;
+  private generation: number = 0;
   private destroyed: boolean = false;
 
   constructor(options: DataManagerOptions) {
@@ -102,9 +120,16 @@ export class DataManager extends OperationModeManager<
     this.rowCount = Math.max(0, options.rowCount || 0);
     this.events = options.events;
     this.totalRows = Math.max(0, options.rowCount || 0);
+    this.cachedRanges = new LRUCache<string, any[][]>({
+      capacity: this.maxCacheSize,
+      trackStats: true,
+    });
 
     if (this.isBackendMode()) {
-      this.data = new Array(this.totalRows);
+      this.backendStore = new PagedChunkStore<any[]>({
+        pageSize: options.pageSize ?? 256,
+        maxPages: options.maxPages ?? 64,
+      });
     }
   }
 
@@ -166,8 +191,8 @@ export class DataManager extends OperationModeManager<
       return this.data[row]?.[col];
     }
 
-    // In backend mode, data should be loaded via loadRange first
-    return this.data[row]?.[col];
+    if (row < 0 || !Number.isInteger(row)) return undefined;
+    return this.backendStore?.get(row)?.[col];
   }
 
   /**
@@ -178,7 +203,64 @@ export class DataManager extends OperationModeManager<
       return this.data[row] ?? [];
     }
 
-    return this.data[row] ?? [];
+    if (row < 0 || !Number.isInteger(row)) return [];
+    return this.backendStore?.get(row) ?? [];
+  }
+
+  /**
+   * Check whether a row is currently loaded in memory
+   */
+  hasRow(row: number): boolean {
+    if (row < 0 || !Number.isInteger(row)) return false;
+    if (this.isFrontendMode()) {
+      return Array.isArray(this.data[row]);
+    }
+    return this.backendStore?.has(row) ?? false;
+  }
+
+  /**
+   * Return loaded rows for [startRow, endRow) without allocating dense arrays
+   */
+  getRange(startRow: number, endRow: number): Array<any[] | undefined> {
+    const start = Math.max(0, Math.floor(startRow));
+    const end = Math.max(start, Math.floor(endRow));
+    if (end <= start) return [];
+    if (this.isFrontendMode()) {
+      return this.data.slice(start, end);
+    }
+    return this.backendStore?.getRange(start, end) ?? [];
+  }
+
+  /**
+   * Find the contiguous sub-range of [startRow, endRow) that is not yet loaded
+   */
+  getMissingRange(
+    startRow: number,
+    endRow: number
+  ): { startRow: number; endRow: number } | null {
+    const start = Math.max(0, Math.floor(startRow));
+    const end = this.totalRows > 0
+      ? Math.min(this.totalRows, Math.max(start, Math.floor(endRow)))
+      : Math.max(start, Math.floor(endRow));
+    let missingStart = -1;
+    let missingEnd = -1;
+
+    for (let row = start; row < end; row += 1) {
+      if (!this.hasRow(row)) {
+        if (missingStart === -1) missingStart = row;
+        missingEnd = row + 1;
+      }
+    }
+
+    if (missingStart === -1 || missingEnd === -1) return null;
+    return { startRow: missingStart, endRow: missingEnd };
+  }
+
+  /**
+   * Current invalidation generation (increments on clearCache/cancel/destroy)
+   */
+  getGeneration(): number {
+    return this.generation;
   }
 
   /**
@@ -241,17 +323,17 @@ export class DataManager extends OperationModeManager<
     // Generate cache key
     const cacheKey = `${startRow}-${endRow}-${getQueryStateSignature(effectiveQuery)}`;
 
-    // Check cache first
-    if (this.cachedRanges.has(cacheKey)) {
-      const cachedData = this.cachedRanges.get(cacheKey)!;
+    // Check cache first (LRUCache.get updates recency and hit/miss stats)
+    const cachedData = this.cachedRanges.get(cacheKey);
+    if (cachedData !== undefined) {
       this.mergeRangeData(startRow, cachedData);
       return;
     }
 
     // Check for pending request for same range
-    if (this.pendingRequests.has(cacheKey)) {
-      // Wait for existing request to complete
-      return this.pendingRequests.get(cacheKey);
+    const existingPending = this.pendingRequests.get(cacheKey);
+    if (existingPending) {
+      return existingPending;
     }
 
     // Create loading promise
@@ -263,8 +345,10 @@ export class DataManager extends OperationModeManager<
     try {
       await loadPromise;
     } finally {
-      // Clean up pending request
-      this.pendingRequests.delete(cacheKey);
+      // Only delete if this exact promise is still registered
+      if (this.pendingRequests.get(cacheKey) === loadPromise) {
+        this.pendingRequests.delete(cacheKey);
+      }
     }
   }
 
@@ -278,27 +362,27 @@ export class DataManager extends OperationModeManager<
     cacheKey: string
   ): Promise<void> {
     const loadStartTime = Date.now();
-    this.isLoading = true;
+    const requestGeneration = this.generation;
+    const requestId = ++this.requestSequence;
+    const controller = new AbortController();
+    const isFirstActive = this.activeControllers.size === 0;
+    this.activeControllers.add(controller);
+    this.requestControllers.set(cacheKey, controller);
 
-    // Emit loading:start event
-    if (this.events) {
-      this.events.emit('loading:start', {
+    if (isFirstActive) {
+      this.activeLoadStartTime = loadStartTime;
+      this.events?.emit('loading:start', {
         timestamp: loadStartTime,
         message: `Loading rows ${startRow}-${endRow}...`,
       });
     }
 
     // Emit before-load event
-    if (this.events) {
-      this.events.emit('data:load', {
-        rowCount: endRow - startRow,
-        colCount: 0,
-      });
-    }
+    this.events?.emit('data:load', {
+      rowCount: endRow - startRow,
+      colCount: 0,
+    });
 
-    const requestId = ++this.requestSequence;
-    const controller = new AbortController();
-    this.requestControllers.set(cacheKey, controller);
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let abortListener: EventListener | null = null;
 
@@ -331,7 +415,11 @@ export class DataManager extends OperationModeManager<
 
       const response = await Promise.race([this.callback!(request), timeoutPromise, abortPromise]);
 
-      if (this.destroyed || controller.signal.aborted || requestId !== this.requestSequence) return;
+      // Ignore responses if destroyed, aborted, or from an invalidated generation.
+      // Independent concurrent requests in the SAME generation are both accepted!
+      if (this.destroyed || controller.signal.aborted || requestGeneration !== this.generation) {
+        return;
+      }
 
       // Validate response
       this.validateLoadResponse(response, startRow, endRow);
@@ -353,8 +441,8 @@ export class DataManager extends OperationModeManager<
         // Merge loaded data
         this.mergeRangeData(response.startRow, response.data);
 
-        // Cache the range (with size limit)
-        this.addToCache(cacheKey, response.data);
+        // Cache the range (LRU with capacity limit)
+        this.cachedRanges.set(cacheKey, response.data);
       }
 
       // Emit after-load event
@@ -371,7 +459,7 @@ export class DataManager extends OperationModeManager<
           : createAbortError(`Data load cancelled for rows ${startRow}-${endRow}`);
       }
 
-      if (this.destroyed) return;
+      if (this.destroyed || requestGeneration !== this.generation) return;
 
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       console.error('Failed to load data range:', errorMessage, { startRow, endRow });
@@ -392,18 +480,17 @@ export class DataManager extends OperationModeManager<
       if (abortListener) {
         controller.signal.removeEventListener('abort', abortListener);
       }
-      this.requestControllers.delete(cacheKey);
+      if (this.requestControllers.get(cacheKey) === controller) {
+        this.requestControllers.delete(cacheKey);
+      }
 
-      if (!this.destroyed) {
-        this.isLoading = false;
-
-        // Emit loading:end event
-        if (this.events) {
-          this.events.emit('loading:end', {
-            timestamp: Date.now(),
-            duration: Date.now() - loadStartTime,
-          });
-        }
+      const wasActive = this.activeControllers.delete(controller);
+      if (wasActive && !this.destroyed && this.activeControllers.size === 0) {
+        const now = Date.now();
+        this.events?.emit('loading:end', {
+          timestamp: now,
+          duration: now - this.activeLoadStartTime,
+        });
       }
     }
   }
@@ -451,35 +538,20 @@ export class DataManager extends OperationModeManager<
   }
 
   /**
-   * Add to cache with size limit
-   */
-  private addToCache(key: string, data: any[][]): void {
-    // Remove oldest entries if cache is full
-    if (this.cachedRanges.size >= this.maxCacheSize) {
-      const firstKey = this.cachedRanges.keys().next().value;
-      if (firstKey) {
-        this.cachedRanges.delete(firstKey);
-      }
-    }
-
-    this.cachedRanges.set(key, data);
-  }
-
-  /**
-   * Merge loaded range data into existing data
+   * Merge loaded range data into sparse backend store or frontend array
    */
   private mergeRangeData(startRow: number, rangeData: any[][]): void {
-    if (this.totalRows > this.data.length) {
-      this.data.length = this.totalRows;
+    if (this.isBackendMode() && this.backendStore) {
+      for (let i = 0; i < rangeData.length; i++) {
+        this.backendStore.set(startRow + i, rangeData[i]);
+      }
+      return;
     }
 
-    // Ensure data array is large enough
     const requiredLength = startRow + rangeData.length;
     if (this.data.length < requiredLength) {
       this.data.length = requiredLength;
     }
-
-    // Merge range data
     for (let i = 0; i < rangeData.length; i++) {
       this.data[startRow + i] = rangeData[i];
     }
@@ -489,7 +561,9 @@ export class DataManager extends OperationModeManager<
    * Clear cache (e.g., after sort/filter changes)
    */
   clearCache(): void {
+    this.generation += 1;
     this.cachedRanges.clear();
+    this.backendStore?.clear();
   }
 
   /**
@@ -506,15 +580,16 @@ export class DataManager extends OperationModeManager<
     if (this.destroyed) return;
 
     const newCount = Math.max(0, rowCount || 0);
+    const previousTotal = this.totalRows;
     this.rowCount = newCount;
     this.totalRows = newCount;
 
-    // If reducing row count, clear cache as it may be invalid
-    if (newCount < this.data.length) {
+    // If reducing row count, clear cache as cached pages may be invalid
+    if (newCount < previousTotal) {
       this.clearCache();
     }
 
-    if (this.isBackendMode()) {
+    if (this.isFrontendMode() && newCount < this.data.length) {
       this.data.length = newCount;
     }
   }
@@ -523,7 +598,7 @@ export class DataManager extends OperationModeManager<
    * Check if data is currently loading
    */
   isDataLoading(): boolean {
-    return this.isLoading || this.pendingRequests.size > 0;
+    return this.activeControllers.size > 0 || this.pendingRequests.size > 0;
   }
 
   /**
@@ -537,13 +612,24 @@ export class DataManager extends OperationModeManager<
    * Cancel all pending requests
    */
   cancelPendingRequests(): void {
-    for (const controller of this.requestControllers.values()) {
+    this.generation += 1;
+    const hadActive = this.activeControllers.size > 0;
+    const controllers = Array.from(this.requestControllers.values());
+    this.requestControllers.clear();
+    this.pendingRequests.clear();
+    this.activeControllers.clear();
+
+    for (const controller of controllers) {
       controller.abort();
     }
 
-    this.requestControllers.clear();
-    this.pendingRequests.clear();
-    this.isLoading = false;
+    if (hadActive && !this.destroyed) {
+      const now = Date.now();
+      this.events?.emit('loading:end', {
+        timestamp: now,
+        duration: now - this.activeLoadStartTime,
+      });
+    }
   }
 
   /**
@@ -554,10 +640,11 @@ export class DataManager extends OperationModeManager<
     maxSize: number;
     hitRate: number;
   } {
+    const stats = this.cachedRanges.getStats();
     return {
-      size: this.cachedRanges.size,
+      size: stats.size,
       maxSize: this.maxCacheSize,
-      hitRate: 0, // TODO: Track cache hits/misses
+      hitRate: stats.hitRate,
     };
   }
 
@@ -565,15 +652,18 @@ export class DataManager extends OperationModeManager<
    * Set maximum cache size
    */
   setMaxCacheSize(size: number): void {
-    this.maxCacheSize = Math.max(1, size);
-
-    // Trim cache if needed
-    while (this.cachedRanges.size > this.maxCacheSize) {
-      const firstKey = this.cachedRanges.keys().next().value;
-      if (firstKey) {
-        this.cachedRanges.delete(firstKey);
-      }
+    this.maxCacheSize = Math.max(1, Math.floor(size));
+    const nextCache = new LRUCache<string, any[][]>({
+      capacity: this.maxCacheSize,
+      trackStats: true,
+    });
+    const entries = this.cachedRanges.entries();
+    // Preserve most-recently-used entries up to new capacity (entries() is MRU->LRU)
+    for (let i = Math.min(entries.length, this.maxCacheSize) - 1; i >= 0; i--) {
+      const [key, entry] = entries[i];
+      nextCache.set(key, entry.value);
     }
+    this.cachedRanges = nextCache;
   }
 
   /**
@@ -583,6 +673,7 @@ export class DataManager extends OperationModeManager<
     this.destroyed = true;
     this.cancelPendingRequests();
     this.data = [];
+    this.backendStore?.clear();
     this.cachedRanges.clear();
     this.totalRows = 0;
     this.rowCount = 0;

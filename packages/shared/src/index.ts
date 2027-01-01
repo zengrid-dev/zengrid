@@ -6,114 +6,7 @@
  */
 
 // Data Structures
-export { RingBuffer } from './data-structures/ring-buffer';
-
-export { SparseMatrix } from './data-structures/sparse-matrix';
-export type {
-  ReadonlySparseMatrix,
-  ISparseMatrix,
-  SparseMatrixOptions,
-} from './data-structures/sparse-matrix';
-
-export { PrefixSumArray } from './data-structures/prefix-sum-array';
-export type { IPrefixSumArray, PrefixSumArrayOptions } from './data-structures/prefix-sum-array';
-
-export { ColumnStore } from './data-structures/column-store';
-export type {
-  IColumnStore,
-  ColumnStoreOptions,
-  ColumnDefinition,
-  ColumnType,
-  AggregateOperation,
-  AggregationResult,
-} from './data-structures/column-store';
-
-export { LRUCache } from './data-structures/lru-cache';
-export type {
-  ILRUCache,
-  LRUCacheOptions,
-  CacheEntry,
-  CacheStats,
-} from './data-structures/lru-cache';
-
-export { CommandStack } from './data-structures/command-stack';
-export type {
-  ICommandStack,
-  ICommand,
-  ICommandStackOptions,
-} from './data-structures/command-stack';
-
-export { SegmentTree, AggregationType } from './data-structures/segment-tree';
-export type {
-  ISegmentTree,
-  SegmentTreeOptions,
-  AggregateFunction,
-} from './data-structures/segment-tree';
-export { Aggregations, SegmentTreeUtils } from './data-structures/segment-tree';
-
-export { SkipList } from './data-structures/skip-list';
-export type {
-  ISkipList,
-  SkipListNode,
-  SkipListOptions,
-  RangeResult as SkipListRangeResult,
-  SkipListStats,
-} from './data-structures/skip-list';
-export {
-  defaultComparator as skipListDefaultComparator,
-  SkipListUtils,
-} from './data-structures/skip-list';
-
-export { DisjointSet } from './data-structures/disjoint-set';
-export type {
-  IDisjointSet,
-  DisjointSetOptions,
-  DisjointSetStats,
-} from './data-structures/disjoint-set';
-export { DisjointSetUtils } from './data-structures/disjoint-set';
-
-export { IndexMap } from './data-structures/index-map';
-export type { IIndexMap, IndexMapEntry, IndexMapOptions } from './data-structures/index-map';
-
-export { IntervalTree } from './data-structures/interval-tree';
-export type {
-  IIntervalTree,
-  Interval,
-  IntervalData,
-  IntervalTreeOptions,
-} from './data-structures/interval-tree';
-export { IntervalUtils } from './data-structures/interval-tree';
-
-export { RTree } from './data-structures/rtree';
-export type {
-  IRTree,
-  RTreeData,
-  RTreeOptions,
-  RTreeSearchResult,
-  RTreeStats,
-  Rectangle as RTreeRectangle,
-} from './data-structures/rtree';
-
-export { Trie } from './data-structures/trie';
-export type { ITrie, ITrieNode, TrieOptions, TrieSearchResult } from './data-structures/trie';
-
-export { DependencyGraph } from './data-structures/dependency-graph';
-export type {
-  IDependencyGraph,
-  NodeId,
-  Dependency,
-  DependencyGraphOptions,
-  TopologicalSortResult,
-  GraphStats,
-} from './data-structures/dependency-graph';
-
-export { SuffixArray } from './data-structures/suffix-array';
-export type {
-  ISuffixArray,
-  SuffixArrayOptions,
-  SuffixSearchResult,
-  SuffixArrayStats,
-} from './data-structures/suffix-array';
+export * from './exports/data-structures';
 
 // Algorithms
 export { binarySearch, binarySearchLeft, binarySearchRight } from './algorithms/search';
@@ -124,7 +17,50 @@ export type { SequenceType, SequencePattern } from './algorithms/pattern';
 
 export { BloomFilter } from './algorithms/filter';
 
-export { timsort, timsortIndices, numericComparator, stringComparator } from './algorithms/sorting';
+export {
+  timsort,
+  timsortIndices,
+  numericComparator,
+  stringComparator,
+  dateComparator,
+  booleanComparator,
+  autoComparator,
+  reverseComparator,
+  chainComparators,
+} from './algorithms/sorting';
+export type { StringComparatorOptions } from './algorithms/sorting';
+
+export {
+  dfs,
+  dfsPath,
+  hasCycle,
+  stronglyConnectedComponents,
+  bfs,
+  bfsShortestPath,
+  nodesAtDistance,
+  connectedComponent,
+  allConnectedComponents,
+} from './algorithms/graph';
+export type { AdjacencyList, WeightedEdge, DFSOptions, BFSOptions, PathResult } from './algorithms/graph';
+
+// Layer-0 Collections, Canonical Keys & Semantic Comparators
+export { BitSet, popCount32 } from './collections/bitset';
+export { SparseBitSet } from './collections/sparse-bitset';
+export { MinHeap } from './collections/min-heap';
+export { PagedChunkStore } from './collections/paged-chunk-store';
+export type { PagedChunkStoreOptions, PagedChunkStoreStats } from './collections/paged-chunk-store';
+export { canonicalKey, encodeCompositeKey } from './keys/canonical-key-encoder';
+export {
+  isNullLike,
+  compareSemantic,
+  semanticEquals,
+  createSemanticComparator,
+} from './comparators/semantic-comparators';
+export type {
+  NullPolicy,
+  DateCompareMode,
+  SemanticComparatorOptions,
+} from './comparators/semantic-comparators';
 
 // Types
 export type {
@@ -184,21 +120,9 @@ export type {
 } from './patterns';
 
 // Reactive Patterns (for scalable performance with 1000s of elements)
-export {
-  ReactiveState,
-  EventDelegator,
-  ObjectPool as ReactiveObjectPool,
-  BatchProcessor,
-} from './reactive';
+export { ReactiveState, BatchProcessor } from './reactive';
 
-export type {
-  StateSubscriber,
-  ElementEventHandlers,
-  EventDelegatorOptions,
-  ObjectPoolOptions as ReactiveObjectPoolOptions,
-  ObjectPoolStats as ReactiveObjectPoolStats,
-  BatchProcessorOptions,
-} from './reactive';
+export type { StateSubscriber, BatchProcessorOptions } from './reactive';
 
-// Version
-export const VERSION = '0.1.0';
+// Version (matches package.json)
+export const VERSION = '1.3.0';

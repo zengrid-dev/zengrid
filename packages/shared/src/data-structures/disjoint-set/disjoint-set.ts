@@ -1,46 +1,40 @@
 /**
- * Disjoint Set (Union-Find) implementation for ZenGrid
+ * Disjoint Set (Union-Find) with iterative path compression, union by rank,
+ * collision-free canonical hashing, SameValueZero default handling,
+ * optional custom equalityFn bucket resolution, and safe remove().
  */
 
 import type { IDisjointSet, DisjointSetOptions, DisjointSetStats } from './disjoint-set.interface';
+import {
+  type HashKey,
+  type InternalKey,
+  defaultHashFn,
+  sameKey,
+  matchesElement,
+  findRootWithCompression,
+  reparentChildren,
+  removeKeyFromBucket,
+  removeRootKey,
+  resolveOrInsertBucketKey,
+  unionRoots,
+} from './disjoint-set-helpers';
 
-/**
- * Default hash function for elements
- */
-function defaultHashFn<T>(element: T): string | number {
-  if (typeof element === 'number' || typeof element === 'string') {
-    return element;
-  }
-  return JSON.stringify(element);
-}
-
-/**
- * Default equality function
- */
-function defaultEqualityFn<T>(a: T, b: T): boolean {
-  return a === b;
-}
-
-/**
- * Disjoint Set implementation with path compression and union by rank
- */
 export class DisjointSet<T> implements IDisjointSet<T> {
-  private parent: Map<string | number, T>;
-  private rank: Map<string | number, number>;
-  private setSize: Map<string | number, number>;
-  private elementMap: Map<string | number, T>; // Map hash to original element
-  private hashFn: (element: T) => string | number;
-  private equalityFn: (a: T, b: T) => boolean;
+  private parentKey = new Map<InternalKey, InternalKey>();
+  private rank = new Map<InternalKey, number>();
+  private setSize = new Map<InternalKey, number>();
+  private elementMap = new Map<InternalKey, T>();
+  private hashFn: (element: T) => HashKey;
+  private equalityFn?: (a: T, b: T) => boolean;
+  private buckets?: Map<HashKey, symbol[]>;
 
   constructor(options: DisjointSetOptions<T> = {}) {
-    this.parent = new Map();
-    this.rank = new Map();
-    this.setSize = new Map();
-    this.elementMap = new Map(); // Track hash -> element
     this.hashFn = options.hashFn || defaultHashFn;
-    this.equalityFn = options.equalityFn || defaultEqualityFn;
+    if (options.equalityFn) {
+      this.equalityFn = options.equalityFn;
+      this.buckets = new Map();
+    }
 
-    // Initialize with initial elements if provided
     if (options.initialElements) {
       for (const element of options.initialElements) {
         this.makeSet(element);
@@ -48,273 +42,153 @@ export class DisjointSet<T> implements IDisjointSet<T> {
     }
   }
 
-  /**
-   * Create a new set containing only the given element
-   */
+  private lookupByHash(hash: HashKey, element: T): InternalKey | undefined {
+    if (!this.equalityFn) {
+      return this.parentKey.has(hash) ? hash : undefined;
+    }
+    const bucket = this.buckets!.get(hash);
+    if (!bucket) return undefined;
+    for (let i = 0; i < bucket.length; i++) {
+      const key = bucket[i];
+      if (matchesElement(this.equalityFn, this.elementMap.get(key)!, element)) return key;
+    }
+    return undefined;
+  }
+
   makeSet(element: T): void {
     const hash = this.hashFn(element);
-    if (this.parent.has(hash)) {
-      return; // Element already exists
-    }
-
-    this.elementMap.set(hash, element); // Store original element
-    this.parent.set(hash, element);
-    this.rank.set(hash, 0);
-    this.setSize.set(hash, 1);
-  }
-
-  /**
-   * Find the representative (root) of the set containing the element
-   * Uses path compression to optimize future queries
-   */
-  find(element: T): T | undefined {
-    const hash = this.hashFn(element);
-    if (!this.parent.has(hash)) {
-      return undefined;
-    }
-
-    return this._findWithCompression(hash);
-  }
-
-  /**
-   * Internal find with path compression
-   */
-  private _findWithCompression(hash: string | number): T {
-    const element = this.parent.get(hash)!;
-    const parentHash = this.hashFn(element);
-
-    // If element is its own parent, it's the root
-    if (this.equalityFn(element, this.parent.get(parentHash)!)) {
-      return element;
-    }
-
-    // Path compression: make the element point directly to the root
-    const root = this._findWithCompression(parentHash);
-    this.parent.set(hash, root);
-    return root;
-  }
-
-  /**
-   * Unite the sets containing two elements
-   * Uses union by rank to keep trees shallow
-   */
-  union(element1: T, element2: T): boolean {
-    const root1 = this.find(element1);
-    const root2 = this.find(element2);
-
-    // Check if elements exist
-    if (root1 === undefined || root2 === undefined) {
-      return false;
-    }
-
-    // Already in the same set
-    if (this.equalityFn(root1, root2)) {
-      return false;
-    }
-
-    const hash1 = this.hashFn(root1);
-    const hash2 = this.hashFn(root2);
-    const rank1 = this.rank.get(hash1)!;
-    const rank2 = this.rank.get(hash2)!;
-    const size1 = this.setSize.get(hash1)!;
-    const size2 = this.setSize.get(hash2)!;
-
-    // Union by rank: attach smaller rank tree under root of higher rank tree
-    if (rank1 < rank2) {
-      this.parent.set(hash1, root2);
-      this.setSize.set(hash2, size1 + size2);
-      this.setSize.delete(hash1);
-    } else if (rank1 > rank2) {
-      this.parent.set(hash2, root1);
-      this.setSize.set(hash1, size1 + size2);
-      this.setSize.delete(hash2);
+    let key: InternalKey | undefined;
+    if (!this.equalityFn) {
+      if (this.parentKey.has(hash)) return;
+      key = hash;
     } else {
-      // Same rank: arbitrarily choose root1 as parent and increment its rank
-      this.parent.set(hash2, root1);
-      this.rank.set(hash1, rank1 + 1);
-      this.setSize.set(hash1, size1 + size2);
-      this.setSize.delete(hash2);
+      key = resolveOrInsertBucketKey(this.buckets!, this.elementMap, this.equalityFn, hash, element);
+      if (key === undefined) return;
     }
-
-    return true;
+    this.elementMap.set(key, element);
+    this.parentKey.set(key, key);
+    this.rank.set(key, 0);
+    this.setSize.set(key, 1);
   }
 
-  /**
-   * Check if two elements are in the same set
-   */
+  find(element: T): T | undefined {
+    const key = this.lookupByHash(this.hashFn(element), element);
+    if (key === undefined) return undefined;
+    return this.elementMap.get(findRootWithCompression(this.parentKey, key));
+  }
+
+  union(element1: T, element2: T): boolean {
+    const k1 = this.lookupByHash(this.hashFn(element1), element1);
+    const k2 = this.lookupByHash(this.hashFn(element2), element2);
+    if (k1 === undefined || k2 === undefined) return false;
+    return unionRoots(
+      this.parentKey,
+      this.rank,
+      this.setSize,
+      findRootWithCompression(this.parentKey, k1),
+      findRootWithCompression(this.parentKey, k2)
+    );
+  }
+
   connected(element1: T, element2: T): boolean {
-    const root1 = this.find(element1);
-    const root2 = this.find(element2);
-
-    if (root1 === undefined || root2 === undefined) {
-      return false;
-    }
-
-    return this.equalityFn(root1, root2);
+    const k1 = this.lookupByHash(this.hashFn(element1), element1);
+    const k2 = this.lookupByHash(this.hashFn(element2), element2);
+    if (k1 === undefined || k2 === undefined) return false;
+    return sameKey(
+      findRootWithCompression(this.parentKey, k1),
+      findRootWithCompression(this.parentKey, k2)
+    );
   }
 
-  /**
-   * Get the size of the set containing the element
-   */
   getSetSize(element: T): number {
-    const root = this.find(element);
-    if (root === undefined) {
-      return 0;
-    }
-
-    const rootHash = this.hashFn(root);
-    return this.setSize.get(rootHash) || 0;
+    const key = this.lookupByHash(this.hashFn(element), element);
+    if (key === undefined) return 0;
+    return this.setSize.get(findRootWithCompression(this.parentKey, key)) || 0;
   }
 
-  /**
-   * Get all disjoint sets
-   */
   getSets(): Map<T, T[]> {
-    const sets = new Map<T, T[]>();
-
-    // Group elements by their root
-    for (const [_hash, element] of this.elementMap) {
-      const root = this.find(element)!;
-      if (!sets.has(root)) {
-        sets.set(root, []);
+    const grouped = new Map<InternalKey, T[]>();
+    for (const [elKey, element] of this.elementMap.entries()) {
+      const rootKey = findRootWithCompression(this.parentKey, elKey);
+      let group = grouped.get(rootKey);
+      if (!group) {
+        group = [];
+        grouped.set(rootKey, group);
       }
-      sets.get(root)!.push(element);
+      group.push(element);
     }
-
+    const sets = new Map<T, T[]>();
+    for (const [rootKey, group] of grouped.entries()) {
+      sets.set(this.elementMap.get(rootKey)!, group);
+    }
     return sets;
   }
 
-  /**
-   * Get all elements in the same set as the given element
-   */
   getSet(element: T): T[] {
-    const root = this.find(element);
-    if (root === undefined) {
-      return [];
-    }
-
+    const key = this.lookupByHash(this.hashFn(element), element);
+    if (key === undefined) return [];
+    const rootKey = findRootWithCompression(this.parentKey, key);
     const result: T[] = [];
-    for (const [_hash, el] of this.elementMap) {
-      if (this.equalityFn(this.find(el)!, root)) {
-        result.push(el);
-      }
+    for (const [elKey, el] of this.elementMap.entries()) {
+      if (sameKey(findRootWithCompression(this.parentKey, elKey), rootKey)) result.push(el);
     }
-
     return result;
   }
 
-  /**
-   * Check if an element exists in the data structure
-   */
   has(element: T): boolean {
-    const hash = this.hashFn(element);
-    return this.parent.has(hash);
+    return this.lookupByHash(this.hashFn(element), element) !== undefined;
   }
 
-  /**
-   * Remove an element from the data structure
-   * Note: This is not a standard operation and has O(n) complexity
-   */
   remove(element: T): boolean {
     const hash = this.hashFn(element);
-    if (!this.elementMap.has(hash)) {
-      return false;
-    }
+    const key = this.lookupByHash(hash, element);
+    if (key === undefined) return false;
 
-    const root = this.find(element)!;
-    const rootHash = this.hashFn(root);
+    const rootKey = findRootWithCompression(this.parentKey, key);
+    if (this.buckets) removeKeyFromBucket(this.buckets, hash, key as symbol);
 
-    // If removing the root, we need to restructure the set
-    if (this.equalityFn(element, root)) {
-      // Get all elements in this set except the root
-      const setElements = this.getSet(element).filter((el) => !this.equalityFn(el, element));
-
-      // Remove ALL elements in this set from the maps first
-      const allElements = this.getSet(element);
-      for (const el of allElements) {
-        const elHash = this.hashFn(el);
-        this.elementMap.delete(elHash);
-        this.parent.delete(elHash);
-        this.rank.delete(elHash);
-      }
-      this.setSize.delete(rootHash);
-
-      // Recreate the set with remaining elements (excluding the removed root)
-      if (setElements.length > 0) {
-        this.makeSet(setElements[0]);
-        for (let i = 1; i < setElements.length; i++) {
-          this.makeSet(setElements[i]);
-          this.union(setElements[0], setElements[i]);
-        }
-      }
+    if (sameKey(key, rootKey)) {
+      removeRootKey(this.parentKey, this.rank, this.setSize, this.elementMap, rootKey);
     } else {
-      // Not a root, just remove it
-      this.elementMap.delete(hash);
-      this.parent.delete(hash);
-      this.rank.delete(hash);
-
-      // Update set size
-      const currentSize = this.setSize.get(rootHash);
-      if (currentSize && currentSize > 0) {
-        this.setSize.set(rootHash, currentSize - 1);
-      }
+      reparentChildren(this.parentKey, key, rootKey);
+      const currentSize = this.setSize.get(rootKey);
+      if (currentSize && currentSize > 0) this.setSize.set(rootKey, currentSize - 1);
     }
-
+    this.elementMap.delete(key);
+    this.parentKey.delete(key);
+    this.rank.delete(key);
     return true;
   }
 
-  /**
-   * Clear all sets
-   */
   clear(): void {
     this.elementMap.clear();
-    this.parent.clear();
+    this.parentKey.clear();
     this.rank.clear();
     this.setSize.clear();
+    this.buckets?.clear();
   }
 
-  /**
-   * Get all elements
-   */
   elements(): T[] {
     return Array.from(this.elementMap.values());
   }
 
-  /**
-   * Get statistics about the disjoint set
-   */
   getStats(): DisjointSetStats {
-    const sets = this.getSets();
-    const setSizes = Array.from(sets.values()).map((s) => s.length);
-
+    const totalElements = this.parentKey.size;
+    const numSets = this.setSize.size;
+    let largestSetSize = 0;
+    for (const size of this.setSize.values()) {
+      if (size > largestSetSize) largestSetSize = size;
+    }
     return {
-      totalElements: this.parent.size,
-      numSets: sets.size,
-      largestSetSize: setSizes.length > 0 ? Math.max(...setSizes) : 0,
-      averageSetSize:
-        setSizes.length > 0 ? setSizes.reduce((a, b) => a + b, 0) / setSizes.length : 0,
-      memoryBytes: this.parent.size * 32 * 3, // Approximate
+      totalElements,
+      numSets,
+      largestSetSize,
+      averageSetSize: numSets > 0 ? totalElements / numSets : 0,
+      memoryBytes: totalElements * 32 * 3,
     };
   }
 
-  /**
-   * Number of elements in the data structure
-   */
-  get size(): number {
-    return this.elementMap.size;
-  }
-
-  /**
-   * Number of disjoint sets
-   */
-  get numSets(): number {
-    return this.setSize.size;
-  }
-
-  /**
-   * Whether the data structure is empty
-   */
-  get isEmpty(): boolean {
-    return this.parent.size === 0;
-  }
+  get size(): number { return this.elementMap.size; }
+  get numSets(): number { return this.setSize.size; }
+  get isEmpty(): boolean { return this.parentKey.size === 0; }
 }

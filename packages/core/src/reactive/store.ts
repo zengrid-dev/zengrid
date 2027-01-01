@@ -8,29 +8,21 @@ import type {
   GridStore as IGridStore,
 } from './types';
 import { createSignal, createComputed } from './signal';
-import { createEffect } from './effect-scheduler';
+import { EffectScheduler } from './effect-scheduler';
 import { createAsyncComputed } from './async-computed';
-import {
-  signalRegistry,
-  computedRegistry,
-  checkPhase,
-  getOrCreatePlaceholder,
-  activatePhantom,
-  hasPlaceholder,
-  registerOwnership,
-  getOwnedNames,
-  removeOwnership,
-  resetTracking,
-} from './tracking';
-import {
-  recordActionExec,
-  debugGraph as debugGraphFn,
-  setCurrentParentAction,
-  getCurrentParentAction,
-  IS_DEV,
-} from './debug';
+import { TrackingScope } from './tracking';
+import { DebugScope, IS_DEV } from './debug';
 
 export class GridStoreImpl implements IGridStore {
+  readonly tracking = new TrackingScope();
+  readonly debug = new DebugScope(this.tracking);
+  readonly scheduler = new EffectScheduler(this.tracking, this.debug);
+  private readonly scope = {
+    tracking: this.tracking,
+    debug: this.debug,
+    scheduler: this.scheduler,
+  };
+
   private signals = new Map<string, WrappedSignal>();
   private computeds = new Map<string, WrappedComputed>();
   private effects = new Map<string, EffectDispose>();
@@ -44,12 +36,12 @@ export class GridStoreImpl implements IGridStore {
       throw new Error(`Store key "${key}" already exists`);
     }
 
-    const wrapped = createSignal(key, initial, owner, phase);
+    const wrapped = createSignal(key, initial, owner, phase, this.scope);
     this.signals.set(key, wrapped);
 
     // Activate phantom deps — any computed that previously read this
     // key got a placeholder; write the real value to trigger recompute.
-    activatePhantom(key, initial);
+    this.tracking.activatePhantom(key, initial);
   }
 
   computed(key: string, fn: () => unknown, owner: string, phase = 0): void {
@@ -57,7 +49,7 @@ export class GridStoreImpl implements IGridStore {
       throw new Error(`Store key "${key}" already exists`);
     }
 
-    const wrapped = createComputed(key, fn, owner, phase);
+    const wrapped = createComputed(key, fn, owner, phase, this.scope);
     this.computeds.set(key, wrapped);
 
     // If something read this key before it existed, it subscribed to a phantom
@@ -65,8 +57,8 @@ export class GridStoreImpl implements IGridStore {
     // the real computed — otherwise effects that read a computed key early
     // (e.g. the rendering sync effect reading rows.viewIndices before
     // setupCoreComputeds) stay bound to a dead placeholder and never fire.
-    if (hasPlaceholder(key)) {
-      activatePhantom(key, wrapped.value);
+    if (this.tracking.hasPlaceholder(key)) {
+      this.tracking.activatePhantom(key, wrapped.value);
     }
   }
 
@@ -75,9 +67,9 @@ export class GridStoreImpl implements IGridStore {
       throw new Error(`Effect "${name}" already registered`);
     }
 
-    const dispose = createEffect(name, fn, owner, phase);
+    const dispose = this.scheduler.createEffect(name, fn, owner, phase);
     this.effects.set(name, dispose);
-    registerOwnership(owner, name);
+    this.tracking.registerOwnership(owner, name);
   }
 
   asyncComputed(
@@ -96,7 +88,8 @@ export class GridStoreImpl implements IGridStore {
       fn,
       owner,
       phase,
-      options
+      options,
+      this.scope
     );
 
     this.signals.set(key, valueSignal);
@@ -108,21 +101,21 @@ export class GridStoreImpl implements IGridStore {
     // Check signals first
     const sig = this.signals.get(key);
     if (sig) {
-      checkPhase(sig.metadata.phase);
+      this.tracking.checkPhase(sig.metadata.phase);
       return sig.value;
     }
 
     // Check computeds
     const comp = this.computeds.get(key);
     if (comp) {
-      checkPhase(comp.metadata.phase);
+      this.tracking.checkPhase(comp.metadata.phase);
       return comp.value;
     }
 
     // Phantom dep: key doesn't exist yet.
     // Return placeholder's value (undefined), which establishes
     // a preact dependency that will fire when extend() is called.
-    const placeholder = getOrCreatePlaceholder(key);
+    const placeholder = this.tracking.getOrCreatePlaceholder(key);
     return placeholder.value;
   }
 
@@ -141,7 +134,7 @@ export class GridStoreImpl implements IGridStore {
     const comp = this.computeds.get(key);
     if (comp) return comp.value;
 
-    const placeholder = getOrCreatePlaceholder(key);
+    const placeholder = this.tracking.getOrCreatePlaceholder(key);
     return placeholder.value;
   }
 
@@ -155,7 +148,7 @@ export class GridStoreImpl implements IGridStore {
       throw new Error(`Action "${name}" already registered`);
     }
     this.actions.set(name, { handler, owner, invalidates: meta?.invalidates });
-    registerOwnership(owner, name);
+    this.tracking.registerOwnership(owner, name);
   }
 
   hasAction(name: string): boolean {
@@ -173,17 +166,17 @@ export class GridStoreImpl implements IGridStore {
     }
 
     // Track parent-child action chain for dev-mode tracing
-    const previousParent = getCurrentParentAction();
+    const previousParent = this.debug.getCurrentParentAction();
     // The parent is whichever action is currently executing (if any)
     const executing = Array.from(this.executingActions);
     const parentAction = executing.length > 0
       ? executing[executing.length - 1]
       : undefined;
-    setCurrentParentAction(parentAction);
+    this.debug.setCurrentParentAction(parentAction);
 
     this.executingActions.add(name);
     try {
-      recordActionExec(name, args);
+      this.debug.recordActionExec(name, args);
 
       // Dev-mode: warn if this action was invalidated by a parent
       if (IS_DEV && reg.invalidates) {
@@ -197,7 +190,7 @@ export class GridStoreImpl implements IGridStore {
       return reg.handler(...args);
     } finally {
       this.executingActions.delete(name);
-      setCurrentParentAction(previousParent);
+      this.debug.setCurrentParentAction(previousParent);
     }
   }
 
@@ -220,7 +213,7 @@ export class GridStoreImpl implements IGridStore {
     }
 
     // Dispose effects owned by this plugin
-    const owned = getOwnedNames(owner);
+    const owned = this.tracking.getOwnedNames(owner);
     for (const name of owned) {
       const effectDispose = this.effects.get(name);
       if (effectDispose) {
@@ -229,8 +222,8 @@ export class GridStoreImpl implements IGridStore {
       }
       this.signals.delete(name);
       this.computeds.delete(name);
-      signalRegistry.delete(name);
-      computedRegistry.delete(name);
+      this.tracking.deleteSignal(name);
+      this.tracking.deleteComputed(name);
       this.actions.delete(name);
     }
 
@@ -243,7 +236,7 @@ export class GridStoreImpl implements IGridStore {
       this.disposables.delete(owner);
     }
 
-    removeOwnership(owner);
+    this.tracking.removeOwnership(owner);
   }
 
   disposeAll(): void {
@@ -272,10 +265,16 @@ export class GridStoreImpl implements IGridStore {
     this.actions.clear();
     this.executingActions.clear();
 
-    resetTracking();
+    this.scheduler.dispose();
+    this.tracking.reset();
+    this.debug.reset();
+  }
+
+  flushEffects(): void {
+    this.scheduler.flush();
   }
 
   debugGraph(): Record<string, string[]> {
-    return debugGraphFn();
+    return this.debug.debugGraph(this.tracking);
   }
 }

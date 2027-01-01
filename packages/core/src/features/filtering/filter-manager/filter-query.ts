@@ -20,6 +20,7 @@ export class FilterQueryHandler {
   private core: FilterCore;
   private getFieldFilterState?: () => FieldFilterState | null;
   private getFilterExport?: () => FilterExportResult | null;
+  private getResultCount?: (rowCount?: number) => number;
 
   constructor(
     core: FilterCore,
@@ -27,7 +28,8 @@ export class FilterQueryHandler {
     columns?: ColumnDef[],
     events?: EventEmitter<GridEvents>,
     getFieldFilterState?: () => FieldFilterState | null,
-    getFilterExport?: () => FilterExportResult | null
+    getFilterExport?: () => FilterExportResult | null,
+    getResultCount?: (rowCount?: number) => number
   ) {
     this.core = core;
     this.columnNames = columnNames;
@@ -35,6 +37,7 @@ export class FilterQueryHandler {
     this.events = events;
     this.getFieldFilterState = getFieldFilterState;
     this.getFilterExport = getFilterExport;
+    this.getResultCount = getResultCount;
     this.parser = new FilterQueryParser();
 
     if (this.columnNames.length > 0) {
@@ -49,7 +52,7 @@ export class FilterQueryHandler {
   /**
    * Apply filter using SQL-like query or FilterModels.
    */
-  async applyFilter(filter: FilterQuery | FilterModel[] | null): Promise<void> {
+  async applyFilter(filter: FilterQuery | FilterModel[] | null, rowCount?: number): Promise<void> {
     if (!filter) {
       this.core.clearAll();
       this.currentExpression = null;
@@ -74,7 +77,7 @@ export class FilterQueryHandler {
       if (this.events) {
         this.events.emit('filter:end', {
           timestamp: Date.now(),
-          resultCount: this.core.getColumnFilters().size,
+          resultCount: this.getResultCount ? this.getResultCount(rowCount) : 0,
         });
       }
     } catch (error) {

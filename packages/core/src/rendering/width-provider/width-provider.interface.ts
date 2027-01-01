@@ -45,6 +45,13 @@ export interface WidthProvider {
   setWidth?(index: number, width: number): void;
 
   /**
+   * Resize the provider to a new column count (optional)
+   * @param colCount - New total number of columns
+   * @param defaultWidth - Width used for newly added columns
+   */
+  setColCount?(colCount: number, defaultWidth?: number): void;
+
+  /**
    * Total number of columns
    */
   readonly length: number;

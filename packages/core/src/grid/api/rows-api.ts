@@ -1,5 +1,6 @@
 import type { SlimGridContext } from '../grid-context';
 import type { DataAccessor } from '../../data/data-accessor';
+import { createViewIndexCache } from '../view-index-cache';
 
 /**
  * Read rows back out of the grid.
@@ -51,8 +52,17 @@ export function createRowsApi(
   ctx: SlimGridContext,
   getDataAccessor: () => DataAccessor | null
 ): RowsApi {
+  const viewCache = createViewIndexCache();
+
+  function displayValue(accessor: DataAccessor, row: number, col: number): unknown {
+    return accessor.getDisplayValue ? accessor.getDisplayValue(row, col) : accessor.getValue(row, col);
+  }
+
   function getViewIndices(): number[] | null {
-    return (ctx.store.get('rows.viewIndices') as number[] | undefined) ?? null;
+    const view = ctx.store.get('rows.viewIndices') as number[] | undefined;
+    // Sparse backend pages use absolute coordinates. No dense identity map is allocated.
+    if (!view?.length && !ctx.store.get('rows.count') && (getDataAccessor()?.rowCount ?? 0) > 0) return null;
+    return view ?? null;
   }
 
   function getVisibleColumns(): VisibleColumn[] {
@@ -99,14 +109,15 @@ export function createRowsApi(
     getDisplayedValue(displayRow: number, visibleCol: number): unknown {
       const column = getVisibleColumns()[visibleCol];
       if (!column) return undefined;
-      return getDataAccessor()?.getValue(toSourceIndex(displayRow), column.dataIndex);
+      const accessor = getDataAccessor();
+      return accessor ? displayValue(accessor, toSourceIndex(displayRow), column.dataIndex) : undefined;
     },
 
     getDisplayedRow(displayRow: number): unknown[] {
       const accessor = getDataAccessor();
       if (!accessor) return [];
       const source = toSourceIndex(displayRow);
-      return getVisibleColumns().map((c) => accessor.getValue(source, c.dataIndex));
+      return getVisibleColumns().map((c) => displayValue(accessor, source, c.dataIndex));
     },
 
     getDisplayedRowData(displayRow: number): Record<string, unknown> {
@@ -116,7 +127,7 @@ export function createRowsApi(
       const source = toSourceIndex(displayRow);
       getVisibleColumns().forEach((c) => {
         const key = c.field ?? String(c.dataIndex);
-        out[key] = accessor.getValue(source, c.dataIndex);
+        out[key] = displayValue(accessor, source, c.dataIndex);
       });
       return out;
     },
@@ -124,8 +135,7 @@ export function createRowsApi(
     toSourceIndex,
 
     toDisplayedIndex(sourceRow: number): number {
-      const view = getViewIndices();
-      return view ? view.indexOf(sourceRow) : sourceRow;
+      return viewCache.toViewIndex(sourceRow, getViewIndices());
     },
 
     forEachDisplayedRow(

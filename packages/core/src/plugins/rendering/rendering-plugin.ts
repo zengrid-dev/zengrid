@@ -65,6 +65,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
       let pinnedRenderer: PinnedRowsRenderer | null = null;
       let pinUnsub: (() => void) | null = null;
       let rowStyleUnsub: (() => void) | null = null;
+      let cellStyleUnsub: (() => void) | null = null;
       let colPinUnsub: (() => void) | null = null;
       let fullWidthUnsub: (() => void) | null = null;
       let rafId: number | null = null;
@@ -109,6 +110,9 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
         // runs at phase 30 (and can be driven synchronously from the phase-30 sync
         // effect). A phased read here would trip checkPhase and abort the render.
         const viewIndices = store.getUnphased('rows.viewIndices') as number[] | undefined;
+        if (viewIndices && viewIndices.length > 0) return viewIndices[row];
+        const rawCount = store.getUnphased('rows.count') as number | undefined;
+        if (!rawCount && (getDataAccessor()?.rowCount ?? 0) > 0) return row;
         if (viewIndices) return viewIndices[row];
         return row;
       }
@@ -123,24 +127,16 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             const colState = orderedColumns?.[col];
             const dataCol = colState ? colState.dataIndex : col;
 
-            // A calculated column derives its value from the row instead of a
-            // positional read. `getValue(field)` resolves another column's source
-            // value so the getter can combine fields.
-            const valueGetter = colState?.definition?.valueGetter;
-            if (valueGetter) {
-              const accessor = getDataAccessor();
-              return valueGetter({
-                row,
-                field: colState!.field,
-                data: state.data[mappedRow],
-                getValue: (field: string) => {
-                  const target = orderedColumns?.find((c: any) => c.field === field);
-                  return target ? accessor?.getValue(mappedRow, target.dataIndex) : undefined;
-                },
-              });
-            }
-
-            return getDataAccessor()?.getValue(mappedRow, dataCol);
+            const accessor = getDataAccessor();
+            if (accessor?.getDisplayValue) return accessor.getDisplayValue(mappedRow, dataCol);
+            const getter = colState?.definition?.valueGetter;
+            if (!getter) return accessor?.getValue(mappedRow, dataCol);
+            return getter({
+              row: mappedRow,
+              field: colState.field,
+              data: state.data[mappedRow],
+              getValue: (field: string) => accessor?.getValue(mappedRow, field),
+            });
           },
           getRowData: (row: number) => {
             const mappedRow = mapRowToDataIndex(row);
@@ -213,7 +209,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
               columns: options.columns ?? [],
               onHeightUpdate: () => {
                 if (canvas && scroller) {
-                  canvas.style.height = `${scroller.getTotalHeight()}px`;
+                  canvas.style.height = `${scroller.getScrollHeight()}px`;
                 }
               },
             });
@@ -241,7 +237,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
 
           // Update canvas size
           canvas.style.width = `${scroller.getTotalWidth()}px`;
-          canvas.style.height = `${scroller.getTotalHeight()}px`;
+          canvas.style.height = `${scroller.getScrollHeight()}px`;
 
           // Initialize CellPool
           const cellsContainer = canvas.querySelector('.zg-cells') as HTMLElement;
@@ -263,6 +259,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             rowHeightManager: rowHeightManager ?? undefined,
             spanProvider: options.spanProvider,
             rowStyleProvider: options.rowStyleProvider,
+            cellStyleProvider: options.cellStyleProvider,
             colPinProvider: options.colPinProvider,
             fullWidthProvider: options.fullWidthProvider,
             cellsContainer,
@@ -287,6 +284,10 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
           // Re-render when row styling depends on mutable state and changes.
           rowStyleUnsub =
             options.rowStyleProvider?.subscribe?.(() => positioner?.refresh()) ?? null;
+
+          // Re-render when grid-wide cell styling depends on mutable state and changes.
+          cellStyleUnsub =
+            options.cellStyleProvider?.subscribe?.(() => positioner?.refresh()) ?? null;
 
           // Re-render the body when the pinned set changes live (the header plugin
           // subscribes separately to re-sync its frozen cells).
@@ -352,8 +353,9 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
           const canvas = store.get('dom.canvas') as HTMLElement | null;
           if (!scroller || !scrollContainer || !canvas) return;
 
-          const viewportWidth = scrollContainer.clientWidth;
-          const viewportHeight = scrollContainer.clientHeight;
+          // A hidden container has no layout yet. Keep the last measured dimensions.
+          const viewportWidth = scrollContainer.clientWidth || scroller.viewportWidth;
+          const viewportHeight = scrollContainer.clientHeight || scroller.viewportHeight;
 
           const columnModel = getColumnModel();
           const visibleColCount = columnModel
@@ -361,7 +363,9 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             : options.colCount;
 
           // Update scroller in-place to preserve CellPositioner's lastRange and renderedCells
-          scroller.setViewport(viewportWidth, viewportHeight);
+          if (viewportWidth > 0 && viewportHeight > 0) {
+            scroller.setViewport(viewportWidth, viewportHeight);
+          }
           scroller.setColCount(visibleColCount);
 
           if (columnModel) {
@@ -369,7 +373,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
           }
 
           canvas.style.width = `${scroller.getTotalWidth()}px`;
-          canvas.style.height = `${scroller.getTotalHeight()}px`;
+          canvas.style.height = `${scroller.getScrollHeight()}px`;
 
           // Re-render visible cells so positioner picks up new widths and data mapping
           // renderVisibleCells updates the visible range, then refresh() re-renders all
@@ -502,7 +506,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
           const canvas = store.get('dom.canvas') as HTMLElement | null;
           if (canvas && scroller) {
             canvas.style.width = `${scroller.getTotalWidth()}px`;
-            canvas.style.height = `${scroller.getTotalHeight()}px`;
+            canvas.style.height = `${scroller.getScrollHeight()}px`;
           }
         },
         'rendering'
@@ -543,12 +547,19 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
         if (!scroller) return;
         const viewIndices = store.getUnphased('rows.viewIndices') as number[] | undefined;
         lastViewIndicesRef = viewIndices;
-        const visibleCount = viewIndices ? viewIndices.length : options.rowCount;
+        const rawCount = store.getUnphased('rows.count') as number | undefined;
+        const sparseCount = !rawCount ? (getDataAccessor()?.rowCount ?? 0) : 0;
+        const visibleCount =
+          viewIndices && (viewIndices.length > 0 || sparseCount === 0)
+            ? viewIndices.length
+            : sparseCount > 0
+              ? sparseCount
+              : options.rowCount;
         scroller.setRowCount(visibleCount);
         const canvas = store.get('dom.canvas') as HTMLElement | null;
         if (canvas) {
           canvas.style.width = `${scroller.getTotalWidth()}px`;
-          canvas.style.height = `${scroller.getTotalHeight()}px`;
+          canvas.style.height = `${scroller.getScrollHeight()}px`;
         }
         if (cache) cache.clear();
         // Re-render against the freshly-clamped visible range with fresh data.
@@ -652,6 +663,14 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
         },
         getCellPosition: (row: number, col: number) =>
           scroller ? scroller.getCellPosition(row, col) : { x: 0, y: 0, width: 0, height: 0 },
+        getScrollOffsetForCell: (row: number, col: number) => {
+          if (!scroller) return { x: 0, y: 0 };
+          const position = scroller.getCellPosition(row, col);
+          return {
+            x: position.x,
+            y: scroller.virtualOffsetToScrollOffset(position.y),
+          };
+        },
         getVisibleRange: () =>
           scroller
             ? scroller.calculateVisibleRange(
@@ -676,6 +695,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             if (rafId !== null) cancelAnimationFrame(rafId);
             if (pinUnsub) pinUnsub();
             if (rowStyleUnsub) rowStyleUnsub();
+            if (cellStyleUnsub) cellStyleUnsub();
             if (colPinUnsub) colPinUnsub();
             if (fullWidthUnsub) fullWidthUnsub();
             if (pinnedRenderer) pinnedRenderer.destroy();
@@ -687,6 +707,7 @@ export function createRenderingPlugin(opts: RenderingPluginOptions): GridPlugin 
             pinnedRenderer = null;
             pinUnsub = null;
             rowStyleUnsub = null;
+            cellStyleUnsub = null;
             colPinUnsub = null;
             fullWidthUnsub = null;
             rafId = null;

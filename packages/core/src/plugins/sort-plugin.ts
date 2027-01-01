@@ -1,3 +1,5 @@
+import { queryColumnRemap } from './query-column-remap';
+import { toggleSortState } from './sort-toggle';
 import type { GridPlugin, PluginDisposable } from '../reactive/types';
 import { SortManager } from '../features/sorting/sort-manager';
 import { normalizeSortState } from '../features/sorting/sort-request';
@@ -10,46 +12,6 @@ export interface SortPluginOptions {
   initialSort?: SortState[];
   columns?: ColumnDef[];
   usePipeline?: boolean;
-}
-
-function toggleSortState(
-  currentState: SortState[],
-  column: number,
-  enableMultiSort: boolean,
-  additive: boolean
-): SortState[] {
-  const nextState = currentState.map((entry) => ({ ...entry }));
-
-  if (!enableMultiSort || !additive) {
-    const existing = nextState.find((entry) => entry.column === column);
-
-    if (existing) {
-      if (existing.direction === 'asc') {
-        return [{ column, direction: 'desc' }];
-      }
-      return [];
-    }
-
-    return [{ column, direction: 'asc' }];
-  }
-
-  const existingIndex = nextState.findIndex((entry) => entry.column === column);
-  if (existingIndex >= 0) {
-    const existing = nextState[existingIndex];
-    if (existing.direction === 'asc') {
-      existing.direction = 'desc';
-    } else {
-      nextState.splice(existingIndex, 1);
-    }
-  } else {
-    nextState.push({
-      column,
-      direction: 'asc',
-      sortIndex: nextState.length,
-    });
-  }
-
-  return normalizeSortState(nextState);
 }
 
 export function createSortPlugin(options?: SortPluginOptions): GridPlugin {
@@ -65,19 +27,18 @@ export function createSortPlugin(options?: SortPluginOptions): GridPlugin {
       store.extend('sort.state', initialSort, 'sort');
       store.extend('pipeline.sort', undefined, 'sort', 10);
 
-      let mgr: SortManager | null = null;
-
-      if (usePipeline) {
-        mgr = new SortManager({
-          rowCount: store.get('rows.count') as number,
-          getValue: (row, col) => {
-            const raw = store.get('rows.raw') as unknown[][];
-            return raw[row]?.[col];
-          },
+      function createManager(rowCount: number, dataAccessor?: DataAccessor | null): SortManager {
+        return new SortManager({
+          rowCount,
+          getValue: dataAccessor
+            ? (row, col) => dataAccessor.getValue(row, col)
+            : (row, col) => (store.get('rows.raw') as unknown[][])[row]?.[col],
           enableMultiSort,
-          initialSort,
+          initialSort: store.get('sort.state') as SortState[],
         });
       }
+
+      let mgr = usePipeline ? createManager(store.get('rows.count') as number) : null;
 
       function getQueryMode(): 'frontend' | 'backend' {
         return resolveQueryExecutionMode(context.options.dataMode);
@@ -95,97 +56,93 @@ export function createSortPlugin(options?: SortPluginOptions): GridPlugin {
         store.set('pipeline.sort', map ? [...map.indices] : undefined);
       }
 
-      store.action(
-        'sort:toggle',
-        (column: number, additive = false) => {
-          const prev = (store.get('sort.state') as SortState[]) ?? [];
+      function change(next: SortState[], previous: SortState[]): void {
+        if (
+          usePipeline &&
+          store.getUnphased('pipeline.filter') &&
+          store.hasAction('filter:reapply')
+        ) {
+          store.exec('filter:reapply');
+        }
+        api.fireEvent('sort:change', { sortState: next, previousSortState: previous });
+      }
 
-          if (!usePipeline || !mgr) {
-            const next = toggleSortState(prev, column, enableMultiSort, additive);
-            store.set('sort.state', next);
-            store.set('pipeline.sort', undefined);
-            api.fireEvent('sort:change', { sortState: next, previousSortState: prev });
-            return;
-          }
-
-          mgr.updateRowCount(store.get('rows.count') as number);
-          mgr.toggleSort(column, additive);
-          syncToStore();
-          api.fireEvent('sort:change', {
-            sortState: mgr.getSortState(),
-            previousSortState: prev,
-          });
-        },
-        'sort'
-      );
-
-      store.action(
-        'sort:apply',
-        (sortState: SortState[]) => {
-          const prev = (store.get('sort.state') as SortState[]) ?? [];
-          const next = normalizeSortState(sortState);
-
-          if (!usePipeline || !mgr) {
-            store.set('sort.state', next);
-            store.set('pipeline.sort', undefined);
-            api.fireEvent('sort:change', { sortState: next, previousSortState: prev });
-            return;
-          }
-
+      function apply(next: SortState[]): void {
+        const previous = store.get('sort.state') as SortState[];
+        if (mgr) {
           mgr.updateRowCount(store.get('rows.count') as number);
           mgr.setSortState(next);
           syncToStore();
-          api.fireEvent('sort:change', {
-            sortState: mgr.getSortState(),
-            previousSortState: prev,
-          });
-        },
-        'sort'
-      );
+        } else {
+          store.set('sort.state', next);
+          store.set('pipeline.sort', undefined);
+        }
+        change(mgr?.getSortState() ?? next, previous);
+      }
 
       store.action(
-        'sort:clear',
-        () => {
-          const prev = (store.get('sort.state') as SortState[]) ?? [];
-
-          if (mgr) {
-            mgr.clearSort();
+        'sort:toggle',
+        (column: number, additive = false) => {
+          const previous = store.get('sort.state') as SortState[];
+          if (!mgr) {
+            apply(toggleSortState(previous, column, enableMultiSort, additive));
+            return;
           }
-
-          store.set('sort.state', []);
-          store.set('pipeline.sort', undefined);
-          api.fireEvent('sort:change', { sortState: [], previousSortState: prev });
+          mgr.updateRowCount(store.get('rows.count') as number);
+          mgr.toggleSort(column, additive);
+          syncToStore();
+          change(mgr.getSortState(), previous);
         },
         'sort'
       );
+
+      store.action('sort:apply', (state: SortState[]) => apply(normalizeSortState(state)), 'sort');
+      store.action('sort:clear', () => apply([]), 'sort');
 
       store.action(
         'sort:init',
         (rowCount: number, dataAccessor?: DataAccessor | null) => {
-          if (!usePipeline) {
-            store.set('pipeline.sort', undefined);
-            return;
-          }
-
-          const getValue = dataAccessor
-            ? (row: number, col: number) => dataAccessor.getValue(row, col)
-            : (row: number, col: number) => {
-                const raw = store.get('rows.raw') as unknown[][];
-                return raw[row]?.[col];
-              };
-
+          if (!usePipeline) return;
           mgr?.destroy();
-          mgr = new SortManager({
-            rowCount,
-            getValue,
-            enableMultiSort,
-            initialSort: store.get('sort.state') as SortState[],
-          });
-
+          mgr = createManager(rowCount, dataAccessor);
           syncToStore();
         },
         'sort'
       );
+
+      // A patch can change a direct sort key or an input of a calculated key.
+      // The bridge invalidates filter membership after refreshing sort order.
+      store.action(
+        'sort:invalidateColumns',
+        (changed?: readonly number[]) => {
+          if (!mgr) return;
+          const order = mgr.getSortState();
+          const columns = context.options.columns ?? options?.columns;
+          if (
+            !order.some(
+              ({ column }) => !changed || changed.includes(column) || columns?.[column]?.valueGetter
+            )
+          )
+            return;
+          mgr.setSortState(order);
+          syncToStore();
+        },
+        'sort'
+      );
+
+      const unsubscribe = context.subscribeOptions((change) => {
+        if (!change.changedKeys.includes('columns') && !change.changedKeys.includes('colCount'))
+          return;
+        const active = store.get('sort.state') as SortState[];
+        if (!active.length) return;
+        const next = normalizeSortState(queryColumnRemap(change).models(active));
+        if (!mgr) {
+          store.set('sort.state', next);
+          return;
+        }
+        mgr.setSortState(next);
+        syncToStore();
+      });
 
       api.register('sort', {
         toggle: (col: number, additive?: boolean) => store.exec('sort:toggle', col, additive),
@@ -205,7 +162,7 @@ export function createSortPlugin(options?: SortPluginOptions): GridPlugin {
       }
 
       return {
-        teardown: [() => mgr?.destroy()],
+        teardown: [unsubscribe, () => mgr?.destroy()],
       };
     },
   };

@@ -111,7 +111,7 @@ export class GraphQLFilterAdapter implements FilterAdapter<GraphQLFilterExport> 
     this.variables = {};
     this.variableCounter = 0;
 
-    if (!state.root || state.root.conditions.length === 0) {
+    if (!state.root || !hasGroupContent(state.root)) {
       return {
         where: {},
         variables: {},
@@ -142,30 +142,43 @@ export class GraphQLFilterAdapter implements FilterAdapter<GraphQLFilterExport> 
    * Process a filter group
    */
   private processGroup(group: FieldFilterGroup): Record<string, any> {
-    const where: Record<string, any> = {};
+    const clauses: Record<string, any>[] = [];
+    const seenFields = new Set<string>();
+    let hasDuplicateField = false;
 
-    // Process conditions
-    if (group.conditions.length > 0) {
-      for (const condition of group.conditions) {
-        const fieldWhere = this.buildConditionWhere(condition);
-        Object.assign(where, fieldWhere);
+    for (const condition of group.conditions) {
+      const fieldWhere = this.buildConditionWhere(condition);
+      const keys = Object.keys(fieldWhere);
+      if (keys.length === 0) continue;
+      for (const k of keys) {
+        if (seenFields.has(k)) {
+          hasDuplicateField = true;
+        }
+        seenFields.add(k);
+      }
+      clauses.push(fieldWhere);
+    }
+
+    const hasNested = Boolean(group.groups && group.groups.length > 0);
+    if (group.groups) {
+      for (const nestedGroup of group.groups) {
+        const nestedWhere = this.processGroup(nestedGroup);
+        if (Object.keys(nestedWhere).length > 0) {
+          clauses.push(nestedWhere);
+        }
       }
     }
 
-    // Process nested groups
-    if (group.groups && group.groups.length > 0) {
-      const logic = group.logic === 'OR' ? 'OR' : 'AND';
-      const nestedWhere = group.groups.map((g) => this.processGroup(g));
+    if (clauses.length === 0) return {};
+    if (clauses.length === 1) return clauses[0];
 
-      if (this.options.style === 'hasura') {
-        where[`_${logic.toLowerCase()}`] = nestedWhere;
-      } else {
-        // Prisma/Apollo style
-        where[logic] = nestedWhere;
-      }
+    const logic = group.logic === 'OR' ? 'OR' : 'AND';
+    if (logic === 'AND' && !hasDuplicateField && !hasNested) {
+      return Object.assign({}, ...clauses);
     }
 
-    return where;
+    const logicKey = this.options.style === 'hasura' ? `_${logic.toLowerCase()}` : logic;
+    return { [logicKey]: clauses };
   }
 
   /**
@@ -360,4 +373,12 @@ export class GraphQLFilterAdapter implements FilterAdapter<GraphQLFilterExport> 
         return 'Any';
     }
   }
+}
+
+function hasGroupContent(group: FieldFilterGroup): boolean {
+  if (group.conditions.length > 0) return true;
+  if (group.groups) {
+    return group.groups.some((nested) => hasGroupContent(nested));
+  }
+  return false;
 }

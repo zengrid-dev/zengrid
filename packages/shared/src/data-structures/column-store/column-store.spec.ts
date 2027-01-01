@@ -481,25 +481,23 @@ describe('ColumnStore', () => {
       expect(max.value).toBe(-5); // Least negative
     });
 
-    it('should handle Int32Array with nulls (limitation: null becomes 0)', () => {
+    it('should preserve Int32Array nulls using BitSet null mask', () => {
       const intStore = new ColumnStore({
         rowCount: 5,
         columns: [{ name: 'ints', type: 'int32' }],
       });
 
-      // LIMITATION: Int32Array cannot store NaN (gets converted to 0)
-      // So null values in int32 columns become 0 and are counted
       intStore.setValue(0, 'ints', 100);
-      intStore.setValue(1, 'ints', null); // Becomes 0 in Int32Array
+      intStore.setValue(1, 'ints', null);
       intStore.setValue(2, 'ints', 200);
-      intStore.setValue(3, 'ints', null); // Becomes 0 in Int32Array
+      intStore.setValue(3, 'ints', null);
       intStore.setValue(4, 'ints', 300);
 
+      expect(intStore.getValue(1, 'ints')).toBeNull();
+      expect(intStore.getValue(3, 'ints')).toBeNull();
       const result = intStore.aggregate('ints', 'sum');
-
-      // Int32Array converts NaN to 0, so sum includes two zeros
-      expect(result.value).toBe(600); // 100 + 0 + 200 + 0 + 300
-      expect(result.count).toBe(5); // All 5 values counted (nulls became 0)
+      expect(result.value).toBe(600);
+      expect(result.count).toBe(3); // Nulls excluded, real values counted
     });
   });
 

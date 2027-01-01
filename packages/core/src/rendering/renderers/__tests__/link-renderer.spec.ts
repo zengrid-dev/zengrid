@@ -277,13 +277,22 @@ describe('LinkRenderer', () => {
       expect(anchor.href).toBe('https://othersite.com/');
     });
 
-    it('should handle URLs with different protocols', () => {
+    it('should handle URLs with different allow-listed protocols', () => {
+      renderer = new LinkRenderer({ urlPrefix: 'https://' });
+      params.value = 'mailto:files@example.com';
+      renderer.render(element, params);
+
+      const anchor = element.querySelector('a') as HTMLAnchorElement;
+      expect(anchor.href).toBe('mailto:files@example.com');
+    });
+
+    it('should reject non-allowlisted protocols such as ftp even with urlPrefix', () => {
       renderer = new LinkRenderer({ urlPrefix: 'https://' });
       params.value = 'ftp://files.example.com';
       renderer.render(element, params);
 
       const anchor = element.querySelector('a') as HTMLAnchorElement;
-      expect(anchor.href).toBe('ftp://files.example.com/');
+      expect(anchor.getAttribute('href')).toBeNull();
     });
   });
 

@@ -1,65 +1,28 @@
 import type { AdjacencyList, BFSOptions, PathResult } from './graph.interface';
 
 /**
- * Breadth-First Search (BFS)
- *
- * Explores nodes level by level, visiting all neighbors before moving deeper.
- *
- * **Time Complexity:** O(V + E) where V = vertices, E = edges
- * **Space Complexity:** O(V) for the queue
- *
- * **Use Cases:**
- * - Shortest path in unweighted graphs
- * - Level-order traversal
- * - Finding connected components
- * - Web crawling
- * - Social network analysis (friends of friends)
- *
- * @example
- * ```typescript
- * const graph: AdjacencyList<string> = new Map([
- *   ['A', new Set(['B', 'C'])],
- *   ['B', new Set(['D', 'E'])],
- *   ['C', new Set(['F'])],
- *   ['D', new Set()],
- *   ['E', new Set()],
- *   ['F', new Set()],
- * ]);
- *
- * const visited = bfs(graph, 'A');
- * // visited: ['A', 'B', 'C', 'D', 'E', 'F'] (breadth-first order)
- * ```
- *
- * @param graph - Adjacency list representation
- * @param start - Starting node
- * @param options - Traversal options
- * @returns Array of visited nodes in BFS order
+ * Breadth-First Search with head-pointer queue: true O(V + E) time, O(V) space.
  */
 export function bfs<T>(graph: AdjacencyList<T>, start: T, options: BFSOptions<T> = {}): T[] {
-  const visited = new Set<T>();
-  const queue: Array<{ node: T; level: number }> = [];
+  const visited = new Set<T>([start]);
+  const queue: Array<{ node: T; level: number }> = [{ node: start, level: 0 }];
   const result: T[] = [];
-
   const maxDepth = options.maxDepth ?? Infinity;
 
-  queue.push({ node: start, level: 0 });
-  visited.add(start);
-
-  while (queue.length > 0) {
-    const { node, level } = queue.shift()!;
-
+  let head = 0;
+  while (head < queue.length) {
+    const { node, level } = queue[head++];
     result.push(node);
     options.onVisit?.(node, level);
 
     if (level >= maxDepth) continue;
 
     const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
-        if (!visited.has(neighbor)) {
-          visited.add(neighbor);
-          queue.push({ node: neighbor, level: level + 1 });
-        }
+    if (!neighbors) continue;
+    for (const neighbor of neighbors) {
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        queue.push({ node: neighbor, level: level + 1 });
       }
     }
   }
@@ -67,95 +30,62 @@ export function bfs<T>(graph: AdjacencyList<T>, start: T, options: BFSOptions<T>
   return result;
 }
 
-/**
- * BFS to find shortest path between two nodes (unweighted)
- *
- * @param graph - Adjacency list
- * @param start - Start node
- * @param end - End node
- * @returns Path result with shortest path
- */
+/** Unweighted shortest path via O(V + E) BFS (push + reverse path reconstruction). */
 export function bfsShortestPath<T>(graph: AdjacencyList<T>, start: T, end: T): PathResult<T> {
-  const visited = new Set<T>();
-  const parent = new Map<T, T | null>();
-  const queue: T[] = [];
+  const visited = new Set<T>([start]);
+  const parent = new Map<T, T | null>([[start, null]]);
+  const queue: T[] = [start];
 
-  queue.push(start);
-  visited.add(start);
-  parent.set(start, null);
-
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-
+  let head = 0;
+  while (head < queue.length) {
+    const node = queue[head++];
     if (node === end) {
-      // Reconstruct path
       const path: T[] = [];
       let current: T | null = end;
-
       while (current !== null) {
-        path.unshift(current);
-        current = parent.get(current)!;
+        path.push(current);
+        current = parent.get(current) ?? null;
       }
-
-      return {
-        path,
-        cost: path.length - 1,
-        found: true,
-      };
+      path.reverse();
+      return { path, cost: path.length - 1, found: true };
     }
 
     const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
-        if (!visited.has(neighbor)) {
-          visited.add(neighbor);
-          parent.set(neighbor, node);
-          queue.push(neighbor);
-        }
+    if (!neighbors) continue;
+    for (const neighbor of neighbors) {
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        parent.set(neighbor, node);
+        queue.push(neighbor);
       }
     }
   }
 
-  return {
-    path: [],
-    cost: Infinity,
-    found: false,
-  };
+  return { path: [], cost: Infinity, found: false };
 }
 
-/**
- * Find all nodes at a specific distance from start
- *
- * @param graph - Adjacency list
- * @param start - Start node
- * @param distance - Distance from start
- * @returns Array of nodes at the specified distance
- */
+/** Find all nodes at exact unweighted distance from start in O(V + E). */
 export function nodesAtDistance<T>(graph: AdjacencyList<T>, start: T, distance: number): T[] {
-  const visited = new Set<T>();
-  const queue: Array<{ node: T; dist: number }> = [];
+  if (distance < 0) return [];
+  const visited = new Set<T>([start]);
+  const queue: Array<{ node: T; dist: number }> = [{ node: start, dist: 0 }];
   const result: T[] = [];
 
-  queue.push({ node: start, dist: 0 });
-  visited.add(start);
-
-  while (queue.length > 0) {
-    const { node, dist } = queue.shift()!;
-
+  let head = 0;
+  while (head < queue.length) {
+    const { node, dist } = queue[head++];
     if (dist === distance) {
       result.push(node);
-      continue; // Don't explore further from this node
+      continue;
     }
-
-    if (dist > distance) break; // We've gone too far
+    if (dist > distance) break;
 
     const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
-        if (!visited.has(neighbor)) {
-          visited.add(neighbor);
-          queue.push({ node: neighbor, dist: dist + 1 });
-        }
+    if (!neighbors) continue;
+    for (const neighbor of neighbors) {
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        queue.push({ node: neighbor, dist: dist + 1 });
       }
     }
   }
@@ -163,34 +93,19 @@ export function nodesAtDistance<T>(graph: AdjacencyList<T>, start: T, distance: 
   return result;
 }
 
-/**
- * Find connected component containing a node
- *
- * @param graph - Adjacency list
- * @param start - Starting node
- * @returns All nodes in the connected component
- */
 export function connectedComponent<T>(graph: AdjacencyList<T>, start: T): T[] {
   return bfs(graph, start);
 }
 
-/**
- * Find all connected components in the graph
- *
- * @param graph - Adjacency list
- * @returns Array of connected components
- */
 export function allConnectedComponents<T>(graph: AdjacencyList<T>): T[][] {
   const visited = new Set<T>();
   const components: T[][] = [];
-
   for (const node of graph.keys()) {
     if (!visited.has(node)) {
       const component = bfs(graph, node);
-      component.forEach((n) => visited.add(n));
+      for (let i = 0; i < component.length; i++) visited.add(component[i]);
       components.push(component);
     }
   }
-
   return components;
 }

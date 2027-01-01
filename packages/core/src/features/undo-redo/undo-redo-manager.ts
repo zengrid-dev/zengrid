@@ -42,23 +42,38 @@ export interface UndoRedoManagerOptions {
   groupingTimeWindow?: number;
 }
 
+export interface PendingCellEdit {
+  row: number;
+  col: number;
+  oldValue: any;
+  newValue: any;
+  setValue: (row: number, col: number, value: any) => void;
+}
+
 /**
  * Cell edit command
  */
 export class CellEditCommand implements ICommand {
   description: string;
+  private skipFirstExecute: boolean;
 
   constructor(
     private row: number,
     private col: number,
     private oldValue: any,
     private newValue: any,
-    private setValue: (row: number, col: number, value: any) => void
+    private setValue: (row: number, col: number, value: any) => void,
+    skipInitialExecute: boolean = false
   ) {
     this.description = `Edit cell (${row}, ${col})`;
+    this.skipFirstExecute = skipInitialExecute;
   }
 
   execute(): void {
+    if (this.skipFirstExecute) {
+      this.skipFirstExecute = false;
+      return;
+    }
     this.setValue(this.row, this.col, this.newValue);
   }
 
@@ -67,6 +82,7 @@ export class CellEditCommand implements ICommand {
   }
 
   redo(): void {
+    this.skipFirstExecute = false;
     this.execute();
   }
 }
@@ -76,6 +92,7 @@ export class CellEditCommand implements ICommand {
  */
 export class BatchCellEditCommand implements ICommand {
   description: string;
+  private skipFirstExecute: boolean;
 
   constructor(
     private edits: Array<{
@@ -83,15 +100,22 @@ export class BatchCellEditCommand implements ICommand {
       col: number;
       oldValue: any;
       newValue: any;
+      setValue?: (row: number, col: number, value: any) => void;
     }>,
-    private setValue: (row: number, col: number, value: any) => void
+    private setValue: (row: number, col: number, value: any) => void,
+    skipInitialExecute: boolean = false
   ) {
     this.description = `Edit ${edits.length} cells`;
+    this.skipFirstExecute = skipInitialExecute;
   }
 
   execute(): void {
+    if (this.skipFirstExecute) {
+      this.skipFirstExecute = false;
+      return;
+    }
     for (const edit of this.edits) {
-      this.setValue(edit.row, edit.col, edit.newValue);
+      (edit.setValue ?? this.setValue)(edit.row, edit.col, edit.newValue);
     }
   }
 
@@ -99,11 +123,12 @@ export class BatchCellEditCommand implements ICommand {
     // Undo in reverse order
     for (let i = this.edits.length - 1; i >= 0; i--) {
       const edit = this.edits[i];
-      this.setValue(edit.row, edit.col, edit.oldValue);
+      (edit.setValue ?? this.setValue)(edit.row, edit.col, edit.oldValue);
     }
   }
 
   redo(): void {
+    this.skipFirstExecute = false;
     this.execute();
   }
 }
@@ -225,15 +250,8 @@ export class UndoRedoManager {
   // For command grouping
   private lastCommandTime: number = 0;
   private lastCommandType: string = '';
-  private pendingBatchEdits: Array<{
-    row: number;
-    col: number;
-    oldValue: any;
-    newValue: any;
-  }> = [];
-  private batchEditTimer: number | null = null;
-  /** setValue callback for the in-progress grouped batch, so it can be flushed on undo. */
-  private pendingSetValue: ((row: number, col: number, value: any) => void) | null = null;
+  private pendingBatchEdits: PendingCellEdit[] = [];
+  private batchEditTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: UndoRedoManagerOptions = {}) {
     this.commandStack = new CommandStack({
@@ -242,6 +260,20 @@ export class UndoRedoManager {
     this.events = options.events;
     this.enableCommandGrouping = options.enableCommandGrouping ?? true;
     this.groupingTimeWindow = options.groupingTimeWindow ?? 1000;
+  }
+
+  private clearBatchTimer(): void {
+    if (this.batchEditTimer !== null) {
+      globalThis.clearTimeout(this.batchEditTimer);
+      this.batchEditTimer = null;
+    }
+  }
+
+  private scheduleBatchFlush(): void {
+    this.clearBatchTimer();
+    this.batchEditTimer = globalThis.setTimeout(() => {
+      this.flushBatchEdits();
+    }, this.groupingTimeWindow);
   }
 
   /**
@@ -255,45 +287,24 @@ export class UndoRedoManager {
     setValue: (row: number, col: number, value: any) => void
   ): void {
     if (this.enableCommandGrouping) {
-      // Group rapid cell edits into a batch
-      this.pendingSetValue = setValue;
       const now = Date.now();
-      if (
+      const canGroup =
         now - this.lastCommandTime < this.groupingTimeWindow &&
-        this.lastCommandType === 'cell-edit'
-      ) {
-        // Add to batch
-        this.pendingBatchEdits.push({ row, col, oldValue, newValue });
-        this.lastCommandTime = now;
+        this.lastCommandType === 'cell-edit' &&
+        this.pendingBatchEdits.length > 0;
 
-        // Reset timer
-        if (this.batchEditTimer !== null) {
-          window.clearTimeout(this.batchEditTimer);
-        }
-
-        this.batchEditTimer = window.setTimeout(() => {
-          this.flushBatchEdits(setValue);
-        }, this.groupingTimeWindow);
-
-        return;
-      } else {
-        // Flush pending batch before starting new one
-        if (this.pendingBatchEdits.length > 0) {
-          this.flushBatchEdits(setValue);
-        }
+      if (!canGroup && this.pendingBatchEdits.length > 0) {
+        this.flushBatchEdits();
       }
 
-      // Start new batch
-      this.pendingBatchEdits.push({ row, col, oldValue, newValue });
+      this.pendingBatchEdits.push({ row, col, oldValue, newValue, setValue });
       this.lastCommandTime = now;
       this.lastCommandType = 'cell-edit';
-
-      this.batchEditTimer = window.setTimeout(() => {
-        this.flushBatchEdits(setValue);
-      }, this.groupingTimeWindow);
+      this.scheduleBatchFlush();
+      this.emitHistoryChange();
     } else {
-      // Execute immediately
-      const command = new CellEditCommand(row, col, oldValue, newValue, setValue);
+      // Edit is already applied to the grid; record without re-executing.
+      const command = new CellEditCommand(row, col, oldValue, newValue, setValue, true);
       this.commandStack.execute(command);
       this.emitHistoryChange();
     }
@@ -307,6 +318,7 @@ export class UndoRedoManager {
     newFilters: any[],
     setFilters: (filters: any[]) => void
   ): void {
+    this.flushBatchEdits();
     const command = new FilterChangeCommand(oldFilters, newFilters, setFilters);
     this.commandStack.execute(command);
     this.emitHistoryChange();
@@ -320,6 +332,7 @@ export class UndoRedoManager {
     newSortState: any[],
     setSortState: (sortState: any[]) => void
   ): void {
+    this.flushBatchEdits();
     const command = new SortChangeCommand(oldSortState, newSortState, setSortState);
     this.commandStack.execute(command);
     this.emitHistoryChange();
@@ -329,6 +342,7 @@ export class UndoRedoManager {
    * Execute a custom command
    */
   executeCommand(command: ICommand): void {
+    this.flushBatchEdits();
     this.commandStack.execute(command);
     this.emitHistoryChange();
   }
@@ -342,6 +356,7 @@ export class UndoRedoManager {
     undo: () => void,
     redo?: () => void
   ): void {
+    this.flushBatchEdits();
     const command = new GenericCommand(description, execute, undo, redo);
     this.commandStack.execute(command);
     this.emitHistoryChange();
@@ -354,9 +369,7 @@ export class UndoRedoManager {
     // Commit any in-progress grouped batch into a command before undoing, so an
     // edit made within the grouping window is actually reverted rather than
     // silently dropped (the batch is only pending, not yet on the stack).
-    if (this.pendingBatchEdits.length > 0 && this.pendingSetValue) {
-      this.flushBatchEdits(this.pendingSetValue);
-    }
+    this.flushBatchEdits();
 
     const success = this.commandStack.undo();
     if (success) {
@@ -369,6 +382,10 @@ export class UndoRedoManager {
    * Redo last undone command
    */
   redo(): boolean {
+    // Pending edits represent a new branch of history and must flush first
+    // (clearing the redo stack) instead of allowing redo of a stale branch.
+    this.flushBatchEdits();
+
     const success = this.commandStack.redo();
     if (success) {
       this.emitHistoryChange();
@@ -387,7 +404,7 @@ export class UndoRedoManager {
    * Check if can redo
    */
   canRedo(): boolean {
-    return this.commandStack.canRedo();
+    return this.pendingBatchEdits.length === 0 && this.commandStack.canRedo();
   }
 
   /**
@@ -396,10 +413,9 @@ export class UndoRedoManager {
   clear(): void {
     this.commandStack.clear();
     this.pendingBatchEdits = [];
-    if (this.batchEditTimer !== null) {
-      window.clearTimeout(this.batchEditTimer);
-      this.batchEditTimer = null;
-    }
+    this.lastCommandTime = 0;
+    this.lastCommandType = '';
+    this.clearBatchTimer();
     this.emitHistoryChange();
   }
 
@@ -421,39 +437,44 @@ export class UndoRedoManager {
    * Get undo count
    */
   getUndoCount(): number {
-    return this.commandStack.getUndoCount();
+    return this.commandStack.getUndoCount() + (this.pendingBatchEdits.length > 0 ? 1 : 0);
   }
 
   /**
    * Get redo count
    */
   getRedoCount(): number {
-    return this.commandStack.getRedoCount();
+    return this.pendingBatchEdits.length > 0 ? 0 : this.commandStack.getRedoCount();
   }
 
   /**
-   * Flush pending batch edits
+   * Flush pending batch edits without re-executing already-applied writes.
    */
-  private flushBatchEdits(setValue: (row: number, col: number, value: any) => void): void {
+  private flushBatchEdits(): void {
+    this.clearBatchTimer();
     if (this.pendingBatchEdits.length === 0) return;
 
-    if (this.pendingBatchEdits.length === 1) {
-      const edit = this.pendingBatchEdits[0];
+    const batch = this.pendingBatchEdits;
+    this.pendingBatchEdits = [];
+    this.lastCommandType = '';
+
+    if (batch.length === 1) {
+      const edit = batch[0];
       const command = new CellEditCommand(
         edit.row,
         edit.col,
         edit.oldValue,
         edit.newValue,
-        setValue
+        edit.setValue,
+        true
       );
       this.commandStack.execute(command);
     } else {
-      const command = new BatchCellEditCommand([...this.pendingBatchEdits], setValue);
+      const fallbackSetValue = batch[0].setValue;
+      const command = new BatchCellEditCommand(batch, fallbackSetValue, true);
       this.commandStack.execute(command);
     }
 
-    this.pendingBatchEdits = [];
-    this.batchEditTimer = null;
     this.emitHistoryChange();
   }
 

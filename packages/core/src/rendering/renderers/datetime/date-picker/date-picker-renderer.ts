@@ -56,6 +56,7 @@ import {
  * ```
  */
 export class DatePickerRenderer implements CellRenderer {
+  readonly cacheable = false;
   private options: ResolvedDatePickerOptions;
   private instances: WeakMap<HTMLElement, DatePickerInstance>;
   private popupManager: PopupManager;

@@ -87,9 +87,20 @@ export class NumberRenderer implements CellRenderer {
   }
 
   update(element: HTMLElement, params: RenderParams): void {
-    const value = Number(params.value);
+    const raw = params.value;
+    if (
+      raw === null ||
+      raw === undefined ||
+      typeof raw === 'boolean' ||
+      (typeof raw === 'string' && raw.trim() === '')
+    ) {
+      element.textContent = '';
+      element.classList.remove(this.negativeClass);
+      return;
+    }
 
-    if (isNaN(value)) {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) {
       element.textContent = '';
       element.classList.remove(this.negativeClass);
     } else {

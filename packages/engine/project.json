@@ -1,0 +1,47 @@
+{
+  "name": "engine",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/engine/src",
+  "projectType": "library",
+  "tags": ["type:lib", "scope:engine"],
+  "targets": {
+    "build": {
+      "executor": "@nx/rollup:rollup",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "packages/engine/dist",
+        "tsConfig": "packages/engine/tsconfig.json",
+        "main": "packages/engine/src/index.ts",
+        "generateExportsField": true,
+        "format": ["cjs", "esm"],
+        "sourcemap": true,
+        "assets": [
+          {
+            "glob": "packages/engine/*.md",
+            "input": ".",
+            "output": "."
+          }
+        ],
+        "compiler": "tsc",
+        "external": ["@zengrid/shared", "@preact/signals-core"]
+      }
+    },
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
+      "options": {
+        "jestConfig": "packages/engine/jest.config.ts",
+        "passWithNoTests": false
+      },
+      "configurations": {
+        "ci": {
+          "ci": true,
+          "codeCoverage": true
+        }
+      }
+    },
+    "lint": {
+      "executor": "@nx/eslint:lint"
+    }
+  }
+}

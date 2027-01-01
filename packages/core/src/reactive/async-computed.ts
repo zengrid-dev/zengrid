@@ -1,6 +1,8 @@
-import { createSignal } from './signal';
-import { createEffect } from './effect-scheduler';
+import { createSignal, type SignalScope } from './signal';
+import { createEffect, type EffectScope } from './effect-scheduler';
 import type { AsyncState, AsyncComputedOptions } from './types';
+
+export interface AsyncComputedScope extends SignalScope, EffectScope {}
 
 /**
  * Creates an async computed value in the store.
@@ -17,18 +19,20 @@ export function createAsyncComputed<T>(
   fn: () => () => Promise<T>,
   owner: string,
   phase: number,
-  options?: AsyncComputedOptions
+  options?: AsyncComputedOptions,
+  scope?: AsyncComputedScope
 ): {
   valueSignal: ReturnType<typeof createSignal<T | undefined>>;
   metaSignal: ReturnType<typeof createSignal<AsyncState>>;
   dispose: () => void;
 } {
-  const valueSignal = createSignal<T | undefined>(key, undefined, owner, phase);
+  const valueSignal = createSignal<T | undefined>(key, undefined, owner, phase, scope);
   const metaSignal = createSignal<AsyncState>(
     `${key}.__async`,
     { pending: false, stale: false, error: null, version: 0 },
     owner,
-    phase
+    phase,
+    scope
   );
 
   let version = 0;
@@ -90,7 +94,8 @@ export function createAsyncComputed<T>(
       }
     },
     owner,
-    phase
+    phase,
+    scope
   );
 
   function dispose(): void {

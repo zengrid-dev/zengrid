@@ -3,6 +3,12 @@ import type { DropdownOption } from './dropdown-types';
 import { deepEqual } from '../renderer-utils';
 
 /**
+ * Associates each rendered option DOM element with its exact JS value,
+ * avoiding JSON.stringify/JSON.parse failures on BigInt, Date, circular objects, etc.
+ */
+export const dropdownOptionValues = new WeakMap<HTMLElement, any>();
+
+/**
  * Creates the dropdown trigger button/display area
  */
 export function createDropdownTrigger(displayText: string): HTMLElement {
@@ -13,7 +19,7 @@ export function createDropdownTrigger(displayText: string): HTMLElement {
 
   const arrow = document.createElement('span');
   arrow.className = 'zg-dropdown-arrow';
-  arrow.innerHTML = '▼';
+  arrow.textContent = '▼';
   arrow.setAttribute('aria-hidden', 'true');
   trigger.appendChild(arrow);
 
@@ -115,7 +121,15 @@ function createOptionElement(
 
   optionEl.setAttribute('role', 'option');
   optionEl.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-  optionEl.setAttribute('data-value', JSON.stringify(option.value));
+  dropdownOptionValues.set(optionEl, option.value);
+  try {
+    const serialized = JSON.stringify(option.value);
+    if (serialized !== undefined) {
+      optionEl.setAttribute('data-value', serialized);
+    }
+  } catch {
+    // Non-JSON-serializable value (e.g. BigInt, circular object); resolved via WeakMap.
+  }
   optionEl.setAttribute('tabindex', option.disabled ? '-1' : '0');
 
   if (option.disabled) {

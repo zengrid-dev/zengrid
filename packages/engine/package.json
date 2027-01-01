@@ -1,0 +1,38 @@
+{
+  "name": "@zengrid/engine",
+  "version": "0.1.0",
+  "description": "Zero-DOM, worker- and Node-safe tabular data engine for ZenGrid (schema, sparse data plane, patch overlay, transactions, semantic undo/redo, RuleIR, scoped signals)",
+  "main": "./dist/index.cjs.js",
+  "module": "./dist/index.esm.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.esm.js",
+      "require": "./dist/index.cjs.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "zengrid",
+    "engine",
+    "worker",
+    "zero-dom",
+    "transactions",
+    "patch-overlay",
+    "rule-ir"
+  ],
+  "author": "ZenGrid Team",
+  "license": "MIT",
+  "dependencies": {
+    "@preact/signals-core": "^1.13.0",
+    "@zengrid/shared": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

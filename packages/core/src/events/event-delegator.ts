@@ -24,8 +24,8 @@
  * ```
  */
 
-import { EventHandlerRegistry, type ElementEventHandlers } from './core/event-handler-registry';
-import { EventMapper } from './core/event-mapper';
+import { EventHandlerRegistry, type ElementEventHandlers } from './event-handler-registry';
+import { EventMapper } from './event-mapper';
 
 export interface EventDelegatorOptions {
   idAttribute?: string;
@@ -128,10 +128,7 @@ export class EventDelegator {
    * Get all registered element IDs
    */
   getAllRegisteredIds(): string[] {
-    const ids: string[] = [];
-    // Note: registry doesn't expose iterator, would need to add to EventHandlerRegistry
-    // For now, return empty array - can be enhanced if needed
-    return ids;
+    return this.registry.getAllIds();
   }
 
   /**

@@ -1,22 +1,13 @@
 /**
  * Delete Operations
- * Handles deletion of intervals from the tree
+ * Handles deletion of intervals from the tree without double-decrementing size.
  */
 
 import type { Interval, IntervalData } from '../interval-tree.interface';
 import { IntervalNode, findMinNode, updateMax, updateHeight } from '../node';
 import { balance } from './balance';
+import { compareWithId } from './insert';
 
-/**
- * Delete an interval from the tree
- *
- * @param node - Root of the subtree
- * @param interval - Interval to delete
- * @param comparator - Comparator function for intervals
- * @param balanced - Whether to balance the tree
- * @param onDelete - Callback when a node is deleted
- * @returns New root of the subtree (null if deleted)
- */
 export function deleteNode<T>(
   node: IntervalNode<T> | null,
   interval: IntervalData<T>,
@@ -28,7 +19,6 @@ export function deleteNode<T>(
     return null;
   }
 
-  // Check if this is the node to delete
   if (node.interval.id === interval.id) {
     onDelete?.();
 
@@ -38,23 +28,17 @@ export function deleteNode<T>(
     }
 
     // Case 2: One child
-    if (node.left === null) {
-      return node.right;
-    }
-    if (node.right === null) {
-      return node.left;
-    }
+    if (node.left === null) return node.right;
+    if (node.right === null) return node.left;
 
-    // Case 3: Two children
-    // Find inorder successor (min in right subtree)
+    // Case 3: Two children — replace with inorder successor; do NOT pass onDelete again.
     const successor = findMinNode(node.right);
     if (successor) {
       node.interval = successor.interval;
-      node.right = deleteNode(node.right, successor.interval, comparator, balanced, onDelete);
+      node.right = deleteNode(node.right, successor.interval, comparator, balanced, undefined);
     }
   } else {
-    const cmp = comparator(interval, node.interval);
-
+    const cmp = compareWithId(interval, node.interval, comparator);
     if (cmp < 0) {
       node.left = deleteNode(node.left, interval, comparator, balanced, onDelete);
     } else {
@@ -62,27 +46,16 @@ export function deleteNode<T>(
     }
   }
 
-  // Update max
   updateMax(node);
 
   if (balanced) {
-    // Update height
     updateHeight(node);
-
-    // Balance the tree
     return balance(node);
   }
 
   return node;
 }
 
-/**
- * Find an interval by ID in the tree
- *
- * @param node - Root of the subtree
- * @param id - ID to search for
- * @returns The interval data if found, null otherwise
- */
 export function findById<T>(
   node: IntervalNode<T> | null,
   id: string | number
@@ -92,6 +65,5 @@ export function findById<T>(
 
   const left = findById(node.left, id);
   if (left) return left;
-
   return findById(node.right, id);
 }

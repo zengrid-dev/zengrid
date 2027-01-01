@@ -49,6 +49,12 @@ export class DateEditor implements CellEditor<Date | null> {
   private currentValue: Date | null = null;
   private isDestroyed: boolean = false;
   private cleanup: (() => void) | null = null;
+  private calendarCleanup: (() => void) | null = null;
+  private initGeneration: number = 0;
+  private blurTimerId: ReturnType<typeof setTimeout> | null = null;
+  private selectCommitTimerId: ReturnType<typeof setTimeout> | null = null;
+  private autoFocusRafId: number | null = null;
+  private showPopupRafId: number | null = null;
   private popupManager: PopupManager;
   /** Theme was auto-detected (no explicit caller theme) — re-resolve once the
    *  editor container is attached to the grid (init runs before the append). */
@@ -110,7 +116,12 @@ export class DateEditor implements CellEditor<Date | null> {
   }
 
   init(container: HTMLElement, value: Date | null, params: EditorParams): void {
+    // Clean up any previous init state so re-init never leaks timers/popups/calendars.
+    if (this.container || this.popup || this.calendar || this.cleanup) {
+      this.destroy();
+    }
     this.isDestroyed = false;
+    const initGen = ++this.initGeneration;
     this.params = params;
     this.container = container;
 
@@ -169,11 +180,13 @@ export class DateEditor implements CellEditor<Date | null> {
       document.body.appendChild(this.popup);
 
       // Initialize calendar
-      this.initializeCalendar().then(() => {
+      this.initializeCalendar(initGen).then(() => {
+        if (this.isDestroyed || initGen !== this.initGeneration) return;
         // Use requestAnimationFrame to ensure DOM layout is complete
         // This fixes popup positioning when the input element hasn't been laid out yet
-        requestAnimationFrame(() => {
-          if (!this.isDestroyed) {
+        this.showPopupRafId = requestAnimationFrame(() => {
+          this.showPopupRafId = null;
+          if (!this.isDestroyed && initGen === this.initGeneration) {
             this.showPopup();
           }
         });
@@ -190,7 +203,12 @@ export class DateEditor implements CellEditor<Date | null> {
 
     // Auto-focus
     if (this.options.autoFocus) {
-      requestAnimationFrame(() => this.focus());
+      this.autoFocusRafId = requestAnimationFrame(() => {
+        this.autoFocusRafId = null;
+        if (!this.isDestroyed && initGen === this.initGeneration) {
+          this.focus();
+        }
+      });
     }
   }
 
@@ -242,8 +260,9 @@ export class DateEditor implements CellEditor<Date | null> {
     return wrapper;
   }
 
-  private async initializeCalendar(): Promise<void> {
-    if (!this.calendarWrapper) return;
+  private async initializeCalendar(initGen: number): Promise<void> {
+    const wrapper = this.calendarWrapper;
+    if (!wrapper) return;
 
     const { minDate, maxDate } = this.options;
 
@@ -265,10 +284,12 @@ export class DateEditor implements CellEditor<Date | null> {
       dateMax: maxDate ? formatDateForCalendar(maxDate) : '2099-12-31',
       onClickDate: (self: any, event: any) => {
         const dateEl = (event?.target as HTMLElement)?.closest?.('[data-vc-date]');
-        const dateStr = (dateEl as HTMLElement)?.dataset?.['vcDate'] || (self.selectedDates?.[0] ?? null);
+        const dateStr =
+          (dateEl as HTMLElement)?.dataset?.['vcDate'] ||
+          (self?.context?.selectedDates?.[0] ?? null);
         if (dateStr) {
-          const selectedDate = new Date(dateStr);
-          if (!isNaN(selectedDate.getTime())) {
+          const selectedDate = parseDate(dateStr);
+          if (selectedDate && !isNaN(selectedDate.getTime())) {
             this.handleDateSelect(selectedDate);
           }
         }
@@ -283,6 +304,9 @@ export class DateEditor implements CellEditor<Date | null> {
 
     try {
       const { Calendar } = await import('vanilla-calendar-pro');
+      if (this.isDestroyed || initGen !== this.initGeneration || !wrapper.isConnected) {
+        return;
+      }
       // By now the editor manager has appended our container to the grid (init
       // runs before that append). If the theme was auto-detected, re-resolve it
       // from the now-attached container so the body-level popup matches the grid
@@ -296,10 +320,19 @@ export class DateEditor implements CellEditor<Date | null> {
         calendarOptions.selectedTheme =
           this.options.theme === 'auto' ? 'system' : this.options.theme || 'light';
       }
-      this.calendar = new Calendar(this.calendarWrapper, calendarOptions);
-      this.calendar.init();
+      const instance = new Calendar(wrapper, calendarOptions);
+      const cleanup = instance.init();
+      if (this.isDestroyed || initGen !== this.initGeneration) {
+        if (typeof cleanup === 'function') cleanup();
+        if (typeof instance.destroy === 'function') instance.destroy();
+        return;
+      }
+      this.calendar = instance;
+      this.calendarCleanup = typeof cleanup === 'function' ? cleanup : null;
     } catch (error) {
-      console.error('DateEditor: Failed to load vanilla-calendar-pro:', error);
+      if (!this.isDestroyed && initGen === this.initGeneration) {
+        console.error('DateEditor: Failed to load vanilla-calendar-pro:', error);
+      }
     }
   }
 
@@ -348,8 +381,12 @@ export class DateEditor implements CellEditor<Date | null> {
         }
 
         // Commit on blur
-        setTimeout(() => {
-          if (!this.isDestroyed && !this.popupManager.isOpen(this.popup!)) {
+        if (this.blurTimerId !== null) {
+          clearTimeout(this.blurTimerId);
+        }
+        this.blurTimerId = setTimeout(() => {
+          this.blurTimerId = null;
+          if (!this.isDestroyed && (!this.popup || !this.popupManager.isOpen(this.popup))) {
             this.commit();
           }
         }, 100);
@@ -384,17 +421,17 @@ export class DateEditor implements CellEditor<Date | null> {
   private syncCalendarSelection(date: Date | null): void {
     if (!this.calendar) return;
 
-    try {
-      if (!this.calendar.settings.selected) {
-        this.calendar.settings.selected = { dates: [] };
-      }
-
-      this.calendar.settings.selected.dates = date ? [formatDateForCalendar(date)] : [];
-      if (typeof this.calendar.update === 'function') {
-        this.calendar.update();
-      }
-    } catch (_error) {
-      // Ignore calendar sync errors to avoid breaking typed input.
+    const selectedDates = date ? [formatDateForCalendar(date)] : [];
+    if (typeof this.calendar.set === 'function') {
+      this.calendar.set(
+        {
+          selectedDates,
+          ...(date ? { selectedMonth: date.getMonth(), selectedYear: date.getFullYear() } : {}),
+        },
+        { dates: true, month: Boolean(date), year: Boolean(date) }
+      );
+    } else if (typeof this.calendar.update === 'function') {
+      this.calendar.update();
     }
   }
 
@@ -458,7 +495,13 @@ export class DateEditor implements CellEditor<Date | null> {
 
     // Close popup and commit
     this.hidePopup();
-    setTimeout(() => this.commit(), 50);
+    if (this.selectCommitTimerId !== null) {
+      clearTimeout(this.selectCommitTimerId);
+    }
+    this.selectCommitTimerId = setTimeout(() => {
+      this.selectCommitTimerId = null;
+      this.commit();
+    }, 50);
   }
 
   private formatForNativeInput(date: Date): string {
@@ -565,6 +608,25 @@ export class DateEditor implements CellEditor<Date | null> {
 
   destroy(): void {
     this.isDestroyed = true;
+    this.initGeneration++;
+
+    // Cancel pending timers and animation frames
+    if (this.blurTimerId !== null) {
+      clearTimeout(this.blurTimerId);
+      this.blurTimerId = null;
+    }
+    if (this.selectCommitTimerId !== null) {
+      clearTimeout(this.selectCommitTimerId);
+      this.selectCommitTimerId = null;
+    }
+    if (this.autoFocusRafId !== null) {
+      cancelAnimationFrame(this.autoFocusRafId);
+      this.autoFocusRafId = null;
+    }
+    if (this.showPopupRafId !== null) {
+      cancelAnimationFrame(this.showPopupRafId);
+      this.showPopupRafId = null;
+    }
 
     // Clean up event handlers
     if (this.cleanup) {
@@ -581,10 +643,18 @@ export class DateEditor implements CellEditor<Date | null> {
     }
 
     // Destroy calendar
+    if (this.calendarCleanup) {
+      try {
+        this.calendarCleanup();
+      } catch (_error) {
+        // Ignore errors during cleanup
+      }
+      this.calendarCleanup = null;
+    }
     if (this.calendar && typeof this.calendar.destroy === 'function') {
       try {
         this.calendar.destroy();
-      } catch (error) {
+      } catch (_error) {
         // Ignore errors during cleanup
       }
       this.calendar = null;

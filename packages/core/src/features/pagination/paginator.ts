@@ -503,8 +503,11 @@ export class Paginator {
     const info = document.createElement('span');
     info.className = 'zg-pagination-info';
 
-    const startRow = state.currentPage * state.pageSize + 1;
-    const endRow = Math.min((state.currentPage + 1) * state.pageSize, state.totalRows);
+    const startRow = state.totalRows === 0 ? 0 : state.currentPage * state.pageSize + 1;
+    const endRow =
+      state.totalRows === 0
+        ? 0
+        : Math.min((state.currentPage + 1) * state.pageSize, state.totalRows);
 
     if (this.config.showTotalCount) {
       info.textContent = `Showing ${startRow.toLocaleString()}-${endRow.toLocaleString()} of ${state.totalRows.toLocaleString()}`;
@@ -520,27 +523,40 @@ export class Paginator {
    */
   private getPageNumbers(state: PaginationState): number[] {
     const { currentPage, totalPages } = state;
-    const maxButtons = this.config.maxPageButtons;
+    const maxButtons = Math.max(1, Math.floor(this.config.maxPageButtons));
 
+    if (totalPages <= 0) {
+      return [];
+    }
     if (totalPages <= maxButtons) {
       // Show all pages
       return Array.from({ length: totalPages }, (_, i) => i);
     }
 
+    const clampedCurrent = Math.min(Math.max(0, currentPage), totalPages - 1);
+    if (maxButtons === 1) {
+      return [clampedCurrent];
+    }
+    if (maxButtons === 2) {
+      return [0, totalPages - 1];
+    }
+
     const pages: number[] = [];
-    const halfMax = Math.floor(maxButtons / 2);
+    const middleCount = maxButtons - 2;
 
     // Always show first page
     pages.push(0);
 
-    let startPage = Math.max(1, currentPage - halfMax + 1);
-    let endPage = Math.min(totalPages - 2, currentPage + halfMax);
+    let startPage = clampedCurrent - Math.floor(middleCount / 2);
+    let endPage = startPage + middleCount - 1;
 
-    // Adjust if at boundaries
-    if (currentPage < halfMax) {
-      endPage = Math.min(totalPages - 2, maxButtons - 2);
-    } else if (currentPage > totalPages - halfMax - 1) {
-      startPage = Math.max(1, totalPages - maxButtons + 1);
+    // Clamp middle window within [1, totalPages - 2] while preserving middleCount
+    if (startPage < 1) {
+      startPage = 1;
+      endPage = Math.min(totalPages - 2, startPage + middleCount - 1);
+    } else if (endPage > totalPages - 2) {
+      endPage = totalPages - 2;
+      startPage = Math.max(1, endPage - middleCount + 1);
     }
 
     // Add ellipsis before if needed
@@ -559,9 +575,7 @@ export class Paginator {
     }
 
     // Always show last page
-    if (totalPages > 1) {
-      pages.push(totalPages - 1);
-    }
+    pages.push(totalPages - 1);
 
     return pages;
   }

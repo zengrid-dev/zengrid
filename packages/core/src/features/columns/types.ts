@@ -41,11 +41,7 @@ export interface ColumnState {
    */
   id: string;
 
-  /**
-   * Original data column index (0-based)
-   * Used to map visual column position back to data column
-   * Stable even when columns are reordered
-   */
+  /** Column definition index, stable across display reorders. Source slots may differ. */
   dataIndex: number;
 
   /**
@@ -98,6 +94,7 @@ export interface ColumnState {
  * Column event types
  */
 export type ColumnEventType =
+  | 'definition' // Column schema replaced. Undefined newValue indicates removal.
   | 'width' // Width changed
   | 'resize' // User resizing
   | 'reorder' // Order changed (drag & drop)
@@ -113,28 +110,6 @@ export type ColumnEventType =
  * @description
  * Emitted when column state changes.
  * Subscribers can react to specific event types.
- *
- * @example
- * ```typescript
- * // Width change event
- * {
- *   type: 'width',
- *   columnId: 'col-0',
- *   oldValue: 100,
- *   newValue: 150,
- *   actualValue: 150,
- *   state: columnState,
- * }
- *
- * // Reorder event
- * {
- *   type: 'reorder',
- *   columnId: 'col-0',
- *   oldValue: 0,
- *   newValue: 2,
- *   state: columnState,
- * }
- * ```
  */
 export interface ColumnEvent {
   /**

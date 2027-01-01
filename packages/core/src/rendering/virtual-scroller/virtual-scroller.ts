@@ -34,6 +34,12 @@ import type { ViewportModel } from '../../features/viewport/viewport-model';
  * // { startRow: 30, endRow: 53, startCol: 0, endCol: 10 }
  * ```
  */
+/**
+ * Default safe browser DOM scroll height cap in pixels.
+ * Safely below Firefox (~17.8M px) and Chrome (~33.5M px) engine limits.
+ */
+export const DEFAULT_MAX_SCROLL_HEIGHT = 16_000_000;
+
 export class VirtualScroller implements IVirtualScroller {
   private heightProvider: HeightProvider;
   private widthProvider: WidthProvider;
@@ -43,6 +49,7 @@ export class VirtualScroller implements IVirtualScroller {
   private vpHeight: number;
   private overscanRows: number;
   private overscanCols: number;
+  private maxScrollHeight: number;
 
   // Reactive models (optional - for reactive mode)
   private scrollModel: ScrollModel | null = null;
@@ -56,6 +63,7 @@ export class VirtualScroller implements IVirtualScroller {
     // Increased default overscan to prevent blank areas during fast scrolling
     this.overscanRows = options.overscanRows ?? 10;
     this.overscanCols = options.overscanCols ?? 5;
+    this.maxScrollHeight = Math.max(1, options.maxScrollHeight ?? DEFAULT_MAX_SCROLL_HEIGHT);
 
     // Auto-select height provider
     if (options.heightProvider) {
@@ -85,30 +93,31 @@ export class VirtualScroller implements IVirtualScroller {
   }
 
   calculateVisibleRange(scrollTop: number, scrollLeft: number): VisibleRange {
-    // Clamp scroll positions
-    scrollTop = Math.max(0, scrollTop);
-    scrollLeft = Math.max(0, scrollLeft);
+    // Clamp scroll positions and map from compressed DOM scroll space if needed
+    const safeScrollTop = Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0;
+    const safeScrollLeft = Number.isFinite(scrollLeft) ? Math.max(0, scrollLeft) : 0;
+    const virtualTop = this.scrollOffsetToVirtualOffset(safeScrollTop);
 
     // Update scroll model (reactive)
     if (this.scrollModel) {
-      this.scrollModel.setScroll(scrollTop, scrollLeft);
+      this.scrollModel.setScroll(safeScrollTop, safeScrollLeft);
     }
 
     // Find first visible row (with overscan)
-    const firstVisibleRow = this.heightProvider.findIndexAtOffset(scrollTop);
+    const firstVisibleRow = this.heightProvider.findIndexAtOffset(virtualTop);
     const startRow = Math.max(0, firstVisibleRow - this.overscanRows);
 
     // Find last visible row (with overscan)
-    const endOffset = scrollTop + this.vpHeight;
+    const endOffset = virtualTop + this.vpHeight;
     const lastVisibleRow = this.heightProvider.findIndexAtOffset(endOffset);
     const endRow = Math.min(this.rows, lastVisibleRow + this.overscanRows + 1);
 
     // Find first visible column (with overscan)
-    const firstVisibleCol = this.widthProvider.findIndexAtOffset(scrollLeft);
+    const firstVisibleCol = this.widthProvider.findIndexAtOffset(safeScrollLeft);
     const startCol = Math.max(0, firstVisibleCol - this.overscanCols);
 
     // Find last visible column (with overscan)
-    const endColOffset = scrollLeft + this.vpWidth;
+    const endColOffset = safeScrollLeft + this.vpWidth;
     const lastVisibleCol = this.widthProvider.findIndexAtOffset(endColOffset);
     const endCol = Math.min(this.cols, lastVisibleCol + this.overscanCols + 1);
 
@@ -121,7 +130,7 @@ export class VirtualScroller implements IVirtualScroller {
 
     // Update viewport model (reactive)
     if (this.viewportModel) {
-      this.viewportModel.setRange(range, { top: scrollTop, left: scrollLeft });
+      this.viewportModel.setRange(range, { top: safeScrollTop, left: safeScrollLeft });
     }
 
     return range;
@@ -164,6 +173,53 @@ export class VirtualScroller implements IVirtualScroller {
     return this.heightProvider.getTotalHeight();
   }
 
+  getScrollHeight(): number {
+    const total = this.getTotalHeight();
+    return total > this.maxScrollHeight ? this.maxScrollHeight : total;
+  }
+
+  isCompressed(): boolean {
+    return this.getTotalHeight() > this.maxScrollHeight;
+  }
+
+  getCompressionRatio(): number {
+    const total = this.getTotalHeight();
+    if (total <= this.maxScrollHeight || total <= 0) {
+      return 1;
+    }
+    return this.maxScrollHeight / total;
+  }
+
+  scrollOffsetToVirtualOffset(scrollOffset: number): number {
+    const safeOffset = Number.isFinite(scrollOffset) ? Math.max(0, scrollOffset) : 0;
+    const total = this.getTotalHeight();
+    if (total <= this.maxScrollHeight) {
+      return safeOffset;
+    }
+    const virtualMaxScroll = Math.max(0, total - this.vpHeight);
+    const domMaxScroll = Math.max(0, this.maxScrollHeight - this.vpHeight);
+    if (domMaxScroll === 0) {
+      return 0;
+    }
+    const clamped = Math.min(safeOffset, domMaxScroll);
+    return (clamped / domMaxScroll) * virtualMaxScroll;
+  }
+
+  virtualOffsetToScrollOffset(virtualOffset: number): number {
+    const safeOffset = Number.isFinite(virtualOffset) ? Math.max(0, virtualOffset) : 0;
+    const total = this.getTotalHeight();
+    if (total <= this.maxScrollHeight) {
+      return safeOffset;
+    }
+    const virtualMaxScroll = Math.max(0, total - this.vpHeight);
+    const domMaxScroll = Math.max(0, this.maxScrollHeight - this.vpHeight);
+    if (virtualMaxScroll === 0) {
+      return 0;
+    }
+    const clamped = Math.min(safeOffset, virtualMaxScroll);
+    return (clamped / virtualMaxScroll) * domMaxScroll;
+  }
+
   getTotalWidth(): number {
     return this.widthProvider.getTotalWidth();
   }
@@ -202,9 +258,13 @@ export class VirtualScroller implements IVirtualScroller {
     const previousRowCount = this.rows;
     this.rows = rowCount;
 
-    // If using UniformHeightProvider, we need to update its row count too
+    if (this.heightProvider.setRowCount) {
+      this.heightProvider.setRowCount(rowCount);
+      return;
+    }
+
+    // Fallback for custom UniformHeightProvider-like instances without setRowCount
     if (this.heightProvider instanceof UniformHeightProvider) {
-      // Preserve the configured height even when the current row count is zero.
       const uniformProvider = this.heightProvider as unknown as { rowHeight?: number };
       const rowHeight = previousRowCount > 0
         ? this.heightProvider.getHeight(0)
@@ -221,11 +281,20 @@ export class VirtualScroller implements IVirtualScroller {
     if (colCount < 0) {
       throw new RangeError('Column count must be non-negative');
     }
+    const previousColCount = this.cols;
     this.cols = colCount;
 
-    // If using UniformWidthProvider, we need to update its column count too
+    if (this.widthProvider.setColCount) {
+      this.widthProvider.setColCount(colCount);
+      return;
+    }
+
+    // Fallback for custom UniformWidthProvider-like instances without setColCount
     if (this.widthProvider instanceof UniformWidthProvider) {
-      const colWidth = this.widthProvider.getWidth(0);
+      const uniformProvider = this.widthProvider as unknown as { colWidth?: number };
+      const colWidth = previousColCount > 0
+        ? this.widthProvider.getWidth(0)
+        : uniformProvider.colWidth ?? 100;
       this.widthProvider = new UniformWidthProvider(colWidth, colCount);
     }
   }

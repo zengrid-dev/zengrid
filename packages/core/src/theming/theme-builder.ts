@@ -6,10 +6,13 @@ import type { ZenGridTheme, PartialTheme, ThemeColors } from './theme.interface'
 import { getTheme, registerTheme } from './theme-registry';
 import { lightTheme } from './themes/light';
 
+const UNSAFE_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Deep merge two objects, where source overrides target */
 function deepMerge<T extends Record<string, any>>(target: T, source: Record<string, any>): T {
   const result = { ...target } as any;
   for (const key of Object.keys(source)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     const sourceVal = source[key];
     const targetVal = (target as any)[key];
     if (

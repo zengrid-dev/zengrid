@@ -129,10 +129,17 @@ export class FilterQueryParser {
   } {
     const params: PositionalSqlParams = [];
 
-    const tokenRegex = /'((?:''|[^'])*)'|(-?\d+(?:\.\d+)?)\b|:([A-Za-z_][A-Za-z0-9_]*)\b/g;
+    const tokenRegex =
+      /'((?:''|[^'])*)'|:([A-Za-z_][A-Za-z0-9_]*)\b|([A-Za-z_][A-Za-z0-9_.]*)|(-?\d+(?:\.\d+)?)\b/g;
     const boundSql = sql.replace(
       tokenRegex,
-      (match, stringValue?: string, numberValue?: string, namedParam?: string) => {
+      (
+        match,
+        stringValue?: string,
+        namedParam?: string,
+        identifier?: string,
+        numberValue?: string
+      ) => {
         if (namedParam !== undefined) {
           if (!Object.prototype.hasOwnProperty.call(namedParams, namedParam)) {
             throw new Error(`Missing named parameter :${namedParam}`);
@@ -140,6 +147,10 @@ export class FilterQueryParser {
 
           params.push(this.toSqlParamValue(namedParams[namedParam]));
           return '?';
+        }
+
+        if (identifier !== undefined) {
+          return match;
         }
 
         if (stringValue !== undefined) {
@@ -576,6 +587,7 @@ function tokenizeSql(sql: string): SqlToken[] {
       const start = index;
       index += 1;
       let value = '';
+      let closed = false;
 
       while (index < sql.length) {
         if (sql[index] === "'" && sql[index + 1] === "'") {
@@ -587,7 +599,7 @@ function tokenizeSql(sql: string): SqlToken[] {
         if (sql[index] === "'") {
           index += 1;
           tokens.push({ type: 'string', value, start, end: index });
-          value = '';
+          closed = true;
           break;
         }
 
@@ -595,7 +607,7 @@ function tokenizeSql(sql: string): SqlToken[] {
         index += 1;
       }
 
-      if (value !== '') {
+      if (!closed) {
         throw new Error(`Unterminated string literal near position ${start} in "${sql}".`);
       }
       continue;

@@ -8,7 +8,7 @@
  * - Adjacent column highlights
  */
 
-import { ReactiveObjectPool } from '@zengrid/shared';
+import { ObjectPool } from '@zengrid/shared';
 import type { VisualFeedbackOptions } from './column-drag-manager.interface';
 
 /**
@@ -29,7 +29,7 @@ export class DragVisualFeedback {
   private sourceElement: HTMLElement | null = null;
 
   // Pool for highlight elements (reuse for performance)
-  private highlightPool: ReactiveObjectPool<HTMLElement>;
+  private highlightPool: ObjectPool<HTMLElement>;
 
   constructor(options: VisualFeedbackOptions = {}) {
     this.showGhost = options.showGhost ?? true;
@@ -38,15 +38,17 @@ export class DragVisualFeedback {
     this.getHeaderContainer = options.getHeaderContainer;
 
     // Initialize object pool for highlights
-    this.highlightPool = new ReactiveObjectPool({
-      factory: () => this.createHighlightElement(),
-      reset: (el) => {
+    this.highlightPool = new ObjectPool(
+      () => this.createHighlightElement(),
+      (el) => {
         el.style.display = 'none';
         el.classList.remove('zg-drag-highlight-left', 'zg-drag-highlight-right');
       },
-      initialSize: 0, // Don't prewarm - lifecycle not yet initialized
-      maxSize: 4, // Max 2 adjacent columns highlighted at once
-    });
+      {
+        initialSize: 0, // Don't prewarm - lifecycle not yet initialized
+        maxSize: 4, // Max 2 adjacent columns highlighted at once
+      }
+    );
   }
 
   /**

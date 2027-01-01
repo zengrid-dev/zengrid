@@ -135,10 +135,14 @@ export function createDevToolsConnector(options?: DevToolsConnectorOptions): Gri
       // Send initial state
       devtools.init(serializeStoreState(store));
 
+      const storeDebug = (
+        store as { debug?: { getCurrentParentAction(): string | undefined } }
+      ).debug;
+
       // Wrap store.exec to intercept all actions
       const originalExec = store.exec.bind(store);
       store.exec = (name: string, ...args: unknown[]) => {
-        const parentAction = getCurrentParentAction();
+        const parentAction = storeDebug?.getCurrentParentAction() ?? getCurrentParentAction();
         const result = originalExec(name, ...args);
 
         const payload: Record<string, unknown> = {};

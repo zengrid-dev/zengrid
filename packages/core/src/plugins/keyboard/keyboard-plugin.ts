@@ -8,6 +8,7 @@ export interface KeyboardPluginOptions {
   options?: GridOptions;
   state?: GridState;
   container?: HTMLElement;
+  getColumnModel?: () => { getVisibleColumnsInOrder?: () => unknown[] } | null;
 }
 
 interface Scroller {
@@ -32,10 +33,18 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
       const domCleanups: Array<() => void> = [];
 
       function colCount(): number {
-        return pluginOpts?.options?.colCount ?? 0;
+        const visibleCols = pluginOpts?.getColumnModel?.()?.getVisibleColumnsInOrder?.();
+        if (visibleCols) return visibleCols.length;
+        const storeCols = store.get('columns.visible') as unknown[] | undefined;
+        if (Array.isArray(storeCols)) return storeCols.length;
+        return pluginOpts?.options?.colCount ?? pluginOpts?.options?.columns?.length ?? 0;
       }
 
       function rowCount(): number {
+        const viewIndices = store.get('rows.viewIndices') as number[] | undefined;
+        if (Array.isArray(viewIndices)) return viewIndices.length;
+        const stateRows = pluginOpts?.state?.data?.length;
+        if (typeof stateRows === 'number' && stateRows > 0) return stateRows;
         return pluginOpts?.options?.rowCount ?? 0;
       }
 
@@ -130,12 +139,29 @@ export function createKeyboardPlugin(pluginOpts?: KeyboardPluginOptions): GridPl
         if (!state || state.editingCell) return;
         if (isEditableTarget(event.target)) return;
 
+        const cmd = event.ctrlKey || event.metaKey;
+        const key = event.key;
+
+        if (cmd && (key === 'z' || key === 'Z')) {
+          const action = event.shiftKey ? 'undoRedo:redo' : 'undoRedo:undo';
+          if (store.hasAction(action)) {
+            event.preventDefault();
+            store.exec(action);
+          }
+          return;
+        }
+
+        if (cmd && (key === 'y' || key === 'Y') && !event.shiftKey) {
+          if (store.hasAction('undoRedo:redo')) {
+            event.preventDefault();
+            store.exec('undoRedo:redo');
+          }
+          return;
+        }
+
         const rows = rowCount();
         const cols = colCount();
         if (rows <= 0 || cols <= 0) return;
-
-        const cmd = event.ctrlKey || event.metaKey;
-        const key = event.key;
 
         if (cmd && (key === 'a' || key === 'A')) {
           if (store.hasAction('selection:selectAll')) {

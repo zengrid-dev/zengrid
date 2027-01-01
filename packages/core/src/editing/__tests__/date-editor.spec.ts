@@ -10,6 +10,34 @@ describe('DateEditor', () => {
   let editor: DateEditor;
   let container: HTMLElement;
   let params: EditorParams;
+  const originalMatchMedia = window.matchMedia;
+
+  beforeAll(() => {
+    if (typeof window.matchMedia !== 'function') {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: (query: string) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addListener: jest.fn(),
+          removeListener: jest.fn(),
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+          dispatchEvent: jest.fn(),
+        }),
+      });
+    }
+  });
+
+  afterAll(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: originalMatchMedia,
+    });
+  });
 
   beforeEach(() => {
     editor = new DateEditor();
@@ -49,7 +77,7 @@ describe('DateEditor', () => {
     });
 
     it('should use DD/MM/YYYY format by default', () => {
-      editor.init(container, new Date('2024-03-15'), params);
+      editor.init(container, new Date(2024, 2, 15), params);
       const input = container.querySelector('input') as HTMLInputElement;
       expect(input.value).toBe('15/03/2024');
     });
@@ -93,10 +121,20 @@ describe('DateEditor', () => {
     });
 
     it('should set initial value from Date object', () => {
-      const date = new Date('2024-03-15');
+      const date = new Date(2024, 2, 15);
       editor.init(container, date, params);
       const input = container.querySelector('input') as HTMLInputElement;
       expect(input.value).toBe('15/03/2024');
+    });
+
+    it('should display UTC midnight Date instant using local calendar components', () => {
+      const utcMidnight = new Date('2024-03-15T00:00:00.000Z');
+      const expectedDay = String(utcMidnight.getDate()).padStart(2, '0');
+      const expectedMonth = String(utcMidnight.getMonth() + 1).padStart(2, '0');
+      const expectedYear = utcMidnight.getFullYear();
+      editor.init(container, utcMidnight, params);
+      const input = container.querySelector('input') as HTMLInputElement;
+      expect(input.value).toBe(`${expectedDay}/${expectedMonth}/${expectedYear}`);
     });
 
     it('should set initial value from string', () => {
@@ -106,10 +144,21 @@ describe('DateEditor', () => {
     });
 
     it('should set initial value from timestamp', () => {
-      const timestamp = new Date('2024-03-15').getTime();
+      const timestamp = new Date(2024, 2, 15).getTime();
       editor.init(container, timestamp as any, params);
       const input = container.querySelector('input') as HTMLInputElement;
       expect(input.value).toBe('15/03/2024');
+    });
+
+    it('should display UTC midnight timestamp instant using local calendar components', () => {
+      const utcMidnight = Date.UTC(2024, 2, 15);
+      const localView = new Date(utcMidnight);
+      const expectedDay = String(localView.getDate()).padStart(2, '0');
+      const expectedMonth = String(localView.getMonth() + 1).padStart(2, '0');
+      const expectedYear = localView.getFullYear();
+      editor.init(container, utcMidnight as any, params);
+      const input = container.querySelector('input') as HTMLInputElement;
+      expect(input.value).toBe(`${expectedDay}/${expectedMonth}/${expectedYear}`);
     });
 
     it('should handle null initial value', () => {
@@ -140,7 +189,7 @@ describe('DateEditor', () => {
 
     it('should set min attribute for native picker', () => {
       const customEditor = new DateEditor({
-        minDate: new Date('2020-01-01'),
+        minDate: new Date(2020, 0, 1),
         useCalendarPopup: false,
       });
       customEditor.init(container, new Date(), params);
@@ -150,7 +199,7 @@ describe('DateEditor', () => {
 
     it('should set max attribute for native picker', () => {
       const customEditor = new DateEditor({
-        maxDate: new Date('2030-12-31'),
+        maxDate: new Date(2030, 11, 31),
         useCalendarPopup: false,
       });
       customEditor.init(container, new Date(), params);
@@ -197,7 +246,16 @@ describe('DateEditor', () => {
 
   describe('declarative editorOptions (params.options)', () => {
     it('should apply format from params.options for the string editor form', () => {
-      editor.init(container, new Date('2024-03-15'), {
+      editor.init(container, new Date(2024, 2, 15), {
+        ...params,
+        options: { format: 'YYYY-MM-DD' },
+      });
+      const input = container.querySelector('input') as HTMLInputElement;
+      expect(input.value).toBe('2024-03-15');
+    });
+
+    it('should preserve date-only YYYY-MM-DD string as local calendar day with format', () => {
+      editor.init(container, '2024-03-15' as any, {
         ...params,
         options: { format: 'YYYY-MM-DD' },
       });
@@ -230,7 +288,7 @@ describe('DateEditor', () => {
 
     it('should let params.options override constructor options (defined keys win)', () => {
       const customEditor = new DateEditor({ format: 'DD/MM/YYYY', placeholder: 'ctor' });
-      customEditor.init(container, new Date('2024-03-15'), {
+      customEditor.init(container, new Date(2024, 2, 15), {
         ...params,
         options: { format: 'MM/DD/YYYY' },
       });
@@ -681,6 +739,80 @@ describe('DateEditor', () => {
       expect(input.type).toBe('datetime-local');
       expect(input.required).toBe(true);
       expect(input.placeholder).toBe('Select datetime...');
+    });
+  });
+
+  describe('vanilla-calendar-pro v3 integration & lifecycle', () => {
+    const flushAsync = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+    it('should initialize real vanilla-calendar-pro v3 DOM without console.error', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        editor.init(container, new Date(2024, 2, 15), params);
+        await flushAsync();
+
+        const popup = document.querySelector('.zg-datetime-popup');
+        expect(popup).toBeTruthy();
+        expect(popup?.querySelector('.vc')).toBeTruthy();
+        expect(errorSpy).not.toHaveBeenCalled();
+      } finally {
+        editor.destroy();
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('should not initialize calendar after destroy() during async import', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        editor.init(container, new Date(2024, 2, 15), params);
+        editor.destroy();
+        await flushAsync();
+
+        expect(document.querySelector('.zg-datetime-popup')).toBeNull();
+        expect(errorSpy).not.toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('should clean up previous popup and calendar on re-init()', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        editor.init(container, new Date(2024, 2, 15), params);
+        editor.init(container, new Date(2024, 5, 20), params);
+        await flushAsync();
+
+        const popups = document.querySelectorAll('.zg-datetime-popup');
+        expect(popups.length).toBe(1);
+        expect(popups[0].querySelector('.vc')).toBeTruthy();
+        expect(errorSpy).not.toHaveBeenCalled();
+      } finally {
+        editor.destroy();
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('should select local calendar day from clicked v3 date cell without UTC shift', async () => {
+      const onChange = jest.fn();
+      const onComplete = jest.fn();
+      editor.init(container, new Date(2024, 2, 15), { ...params, onChange, onComplete });
+      await flushAsync();
+
+      const dateBtn = document.querySelector('[data-vc-date="2024-03-20"] .vc-date__btn') as HTMLElement | null;
+      expect(dateBtn).toBeTruthy();
+      dateBtn!.click();
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const selected = onChange.mock.calls[0][0] as Date;
+      expect(selected.getFullYear()).toBe(2024);
+      expect(selected.getMonth()).toBe(2);
+      expect(selected.getDate()).toBe(20);
+      expect(selected.getHours()).toBe(0);
+      expect(selected.getMinutes()).toBe(0);
+
+      await flushAsync();
+      expect(onComplete).toHaveBeenCalledWith(selected, false);
+      editor.destroy();
     });
   });
 });

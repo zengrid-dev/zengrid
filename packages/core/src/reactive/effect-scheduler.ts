@@ -1,7 +1,7 @@
 import { signal as preactSignal, effect as preactEffect } from '@preact/signals-core';
 import type { EffectDispose } from './types';
-import { pushEvaluatingPhase, popEvaluatingPhase } from './tracking';
-import { recordEffectRun } from './debug';
+import { defaultTrackingScope, type TrackingScope } from './tracking';
+import { defaultDebugScope, type DebugScope } from './debug';
 
 interface PendingEntry {
   name: string;
@@ -10,125 +10,190 @@ interface PendingEntry {
   execute: () => void;
 }
 
-const pendingEffects = new Map<number, PendingEntry>();
-let nextEffectId = 0;
-let rafScheduled = false;
-let isFlushing = false;
+type ScheduledHandle =
+  | { type: 'raf'; id: number }
+  | { type: 'timeout'; id: ReturnType<typeof setTimeout> };
 
-const useRaf = typeof requestAnimationFrame !== 'undefined';
+// Only schedulers with currently pending effects live in this set.
+// Idle and disposed stores hold zero global references (SSR-safe).
+const activeSchedulers = new Set<EffectScheduler>();
 
-function scheduleFlush(): void {
-  if (rafScheduled || isFlushing) return;
-  rafScheduled = true;
-  if (useRaf) {
-    requestAnimationFrame(runFlush);
-  } else {
-    setTimeout(runFlush, 0);
+export class EffectScheduler {
+  private readonly pendingEffects = new Map<number, PendingEntry>();
+  private nextEffectId = 0;
+  private scheduledHandle: ScheduledHandle | null = null;
+  private isFlushing = false;
+  private disposed = false;
+
+  constructor(
+    private readonly tracking: TrackingScope = defaultTrackingScope,
+    private readonly debug: DebugScope = defaultDebugScope
+  ) {}
+
+  hasPending(): boolean {
+    return this.pendingEffects.size > 0;
   }
-}
 
-function runFlush(): void {
-  rafScheduled = false;
-  isFlushing = true;
-  try {
-    const sorted = [...pendingEffects.entries()].sort((a, b) => {
-      const phaseDiff = a[1].phase - b[1].phase;
-      return phaseDiff !== 0 ? phaseDiff : a[1].id - b[1].id;
-    });
-    pendingEffects.clear();
+  private cancelScheduled(): void {
+    const handle = this.scheduledHandle;
+    if (!handle) return;
+    this.scheduledHandle = null;
+    if (handle.type === 'raf' && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(handle.id);
+    } else if (handle.type === 'timeout') {
+      clearTimeout(handle.id);
+    }
+  }
 
-    for (const [, entry] of sorted) {
-      try {
-        entry.execute();
-      } catch (err) {
-        console.error(`Effect "${entry.name}" threw:`, err);
+  private scheduleFlush(): void {
+    if (this.disposed || this.scheduledHandle || this.isFlushing) return;
+    activeSchedulers.add(this);
+    this.scheduledHandle =
+      typeof requestAnimationFrame === 'function'
+        ? { type: 'raf', id: requestAnimationFrame(() => this.flush()) }
+        : { type: 'timeout', id: setTimeout(() => this.flush(), 0) };
+  }
+
+  flush(): void {
+    this.cancelScheduled();
+    if (this.disposed) {
+      this.pendingEffects.clear();
+      activeSchedulers.delete(this);
+      return;
+    }
+
+    this.isFlushing = true;
+    try {
+      const sorted = [...this.pendingEffects.entries()].sort((a, b) => {
+        const phaseDiff = a[1].phase - b[1].phase;
+        return phaseDiff !== 0 ? phaseDiff : a[1].id - b[1].id;
+      });
+      this.pendingEffects.clear();
+      activeSchedulers.delete(this);
+
+      for (const [, entry] of sorted) {
+        if (this.disposed) break;
+        try {
+          entry.execute();
+        } catch (err) {
+          console.error(`Effect "${entry.name}" threw:`, err);
+        }
+      }
+    } finally {
+      this.isFlushing = false;
+      if (!this.disposed && this.pendingEffects.size > 0) {
+        this.scheduleFlush();
       }
     }
-  } finally {
-    isFlushing = false;
-    // Effects dirtied during flush run in the next frame
-    if (pendingEffects.size > 0) {
-      scheduleFlush();
-    }
   }
-}
 
-export function createEffect(
-  name: string,
-  fn: () => void | (() => void),
-  _owner = 'core',
-  phase = 0
-): EffectDispose {
-  const id = nextEffectId++;
-  let cleanup: (() => void) | undefined;
-  let disposed = false;
-  let shouldExecute = true; // true → run fn; false → schedule rAF
-  const trigger = preactSignal(0);
+  createEffect(
+    name: string,
+    fn: () => void | (() => void),
+    _owner = 'core',
+    phase = 0
+  ): EffectDispose {
+    const id = this.nextEffectId++;
+    let cleanup: (() => void) | undefined;
+    let disposed = false;
+    let shouldExecute = true; // true → run fn; false → schedule rAF
+    const trigger = preactSignal(0);
 
-  const disposePreact = preactEffect(() => {
-    // Always read trigger so preact tracks it as a dependency.
-    // On the "execute" branch we also read userFn's deps via fn().
-    // On the "schedule" branch we only read trigger, so preact
-    // narrows deps to {trigger} — signal changes between now and
-    // the rAF are coalesced and picked up when fn re-runs.
-    void trigger.value;
+    const disposePreact = preactEffect(() => {
+      void trigger.value;
 
-    if (disposed) return;
+      if (disposed || this.disposed) return;
 
-    if (shouldExecute) {
-      shouldExecute = false;
+      if (shouldExecute) {
+        shouldExecute = false;
+        if (cleanup) {
+          cleanup();
+          cleanup = undefined;
+        }
+        this.tracking.pushEvaluatingPhase(phase, name);
+        try {
+          this.debug.recordEffectRun(name);
+          const result = fn();
+          if (typeof result === 'function') {
+            cleanup = result as () => void;
+          }
+        } finally {
+          this.tracking.popEvaluatingPhase();
+        }
+        return;
+      }
+
+      this.pendingEffects.set(id, {
+        name,
+        phase,
+        id,
+        execute: () => {
+          if (disposed || this.disposed) return;
+          shouldExecute = true;
+          trigger.value = trigger.peek() + 1;
+        },
+      });
+      this.scheduleFlush();
+    });
+
+    return () => {
+      disposed = true;
+      disposePreact();
+      this.pendingEffects.delete(id);
+      if (this.pendingEffects.size === 0 && !this.isFlushing) {
+        this.cancelScheduled();
+        activeSchedulers.delete(this);
+      }
       if (cleanup) {
         cleanup();
         cleanup = undefined;
       }
-      pushEvaluatingPhase(phase, name);
-      try {
-        recordEffectRun(name);
-        const result = fn();
-        if (typeof result === 'function') {
-          cleanup = result as () => void;
-        }
-      } finally {
-        popEvaluatingPhase();
-      }
-      return;
-    }
+    };
+  }
 
-    // Dependency changed — defer to rAF
-    pendingEffects.set(id, {
-      name,
-      phase,
-      id,
-      execute: () => {
-        shouldExecute = true;
-        // Incrementing trigger re-fires the preact effect which
-        // now takes the shouldExecute=true branch → runs fn.
-        trigger.value = trigger.peek() + 1;
-      },
-    });
-    scheduleFlush();
-  });
+  reset(): void {
+    this.cancelScheduled();
+    this.pendingEffects.clear();
+    activeSchedulers.delete(this);
+    this.nextEffectId = 0;
+    this.isFlushing = false;
+    this.disposed = false;
+  }
 
-  return () => {
-    disposed = true;
-    disposePreact();
-    pendingEffects.delete(id);
-    if (cleanup) {
-      cleanup();
-      cleanup = undefined;
-    }
-  };
+  dispose(): void {
+    this.disposed = true;
+    this.cancelScheduled();
+    this.pendingEffects.clear();
+    activeSchedulers.delete(this);
+    this.isFlushing = false;
+  }
 }
 
-/** Manually flush all pending effects — call in tests after signal writes. */
+export function createEffectScheduler(
+  tracking: TrackingScope = defaultTrackingScope,
+  debug: DebugScope = defaultDebugScope
+): EffectScheduler {
+  return new EffectScheduler(tracking, debug);
+}
+
+export const defaultScheduler = new EffectScheduler(defaultTrackingScope, defaultDebugScope);
+export interface EffectScope {
+  scheduler?: EffectScheduler;
+}
+export function createEffect(
+  name: string,
+  fn: () => void | (() => void),
+  owner = 'core',
+  phase = 0,
+  scope?: EffectScope
+): EffectDispose {
+  return (scope?.scheduler ?? defaultScheduler).createEffect(name, fn, owner, phase);
+}
+/** Manually flush all pending effects across active schedulers (for tests). */
 export function flushEffects(): void {
-  runFlush();
+  for (const scheduler of [...activeSchedulers]) {
+    if (scheduler.hasPending()) scheduler.flush();
+  }
 }
-
-/** Reset scheduler state (for tests). */
-export function resetScheduler(): void {
-  pendingEffects.clear();
-  nextEffectId = 0;
-  rafScheduled = false;
-  isFlushing = false;
-}
+/** Reset default standalone scheduler state (for tests). Does not touch live stores. */
+export const resetScheduler = (): void => defaultScheduler.reset();

@@ -106,9 +106,12 @@ function mergeTheme(base: ZenGridTheme, partial: PartialTheme): ZenGridTheme {
   return merged;
 }
 
+const UNSAFE_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Deep merge source into target, mutating target */
 function deepMergeInto(target: any, source: any): void {
   for (const key of Object.keys(source)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     if (
       source[key] &&
       typeof source[key] === 'object' &&

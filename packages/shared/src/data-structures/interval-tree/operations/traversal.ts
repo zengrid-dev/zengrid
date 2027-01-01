@@ -1,17 +1,10 @@
 /**
- * Traversal Operations
- * Handles traversal and iteration over the tree
+ * Traversal & strict structural validation operations.
  */
 
 import type { IntervalData } from '../interval-tree.interface';
-import { IntervalNode } from '../node';
+import { IntervalNode, getHeight } from '../node';
 
-/**
- * Inorder traversal of the tree
- *
- * @param node - Root of the subtree
- * @param result - Array to collect results
- */
 export function inorder<T>(node: IntervalNode<T> | null, result: IntervalData<T>[]): void {
   if (node === null) return;
   inorder(node.left, result);
@@ -19,12 +12,6 @@ export function inorder<T>(node: IntervalNode<T> | null, result: IntervalData<T>
   inorder(node.right, result);
 }
 
-/**
- * Iterate over all intervals in the tree
- *
- * @param node - Root of the subtree
- * @param callback - Function to call for each interval
- */
 export function forEach<T>(
   node: IntervalNode<T> | null,
   callback: (interval: IntervalData<T>) => void
@@ -36,36 +23,36 @@ export function forEach<T>(
 }
 
 /**
- * Validate tree structure
- *
- * @param node - Root of the subtree
- * @param comparator - Comparator function for intervals
- * @returns true if valid
+ * Validate global BST bounds, subtree max augmentation, node height, and AVL balance.
  */
 export function validateNode<T>(
   node: IntervalNode<T> | null,
-  comparator: (a: IntervalData<T>, b: IntervalData<T>) => number
+  comparator: (a: IntervalData<T>, b: IntervalData<T>) => number,
+  balanced = false,
+  minBound: IntervalData<T> | null = null,
+  maxBound: IntervalData<T> | null = null
 ): boolean {
   if (node === null) return true;
 
-  // Check max value
+  if (minBound !== null && comparator(node.interval, minBound) < 0) return false;
+  if (maxBound !== null && comparator(node.interval, maxBound) > 0) return false;
+
   const expectedMax = Math.max(
     node.interval.end,
     node.left?.max ?? -Infinity,
     node.right?.max ?? -Infinity
   );
-  if (node.max !== expectedMax) {
-    return false;
+  if (node.max !== expectedMax) return false;
+
+  if (balanced) {
+    const leftH = getHeight(node.left);
+    const rightH = getHeight(node.right);
+    if (node.height !== 1 + Math.max(leftH, rightH)) return false;
+    if (Math.abs(leftH - rightH) > 1) return false;
   }
 
-  // Check BST property
-  if (node.left && comparator(node.left.interval, node.interval) > 0) {
-    return false;
-  }
-  if (node.right && comparator(node.right.interval, node.interval) < 0) {
-    return false;
-  }
-
-  // Recursively validate children
-  return validateNode(node.left, comparator) && validateNode(node.right, comparator);
+  return (
+    validateNode(node.left, comparator, balanced, minBound, node.interval) &&
+    validateNode(node.right, comparator, balanced, node.interval, maxBound)
+  );
 }

@@ -13,6 +13,9 @@ export interface DataAccessor<T = any> {
    */
   getValue(row: number, col: number | string): T | undefined;
 
+  /** Includes a display getter on a column with its own stored value. */
+  getDisplayValue?(row: number, col: number): unknown;
+
   /**
    * Get all values in a row
    * @param row - Row index

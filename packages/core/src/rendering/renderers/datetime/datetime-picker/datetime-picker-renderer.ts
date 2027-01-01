@@ -48,6 +48,7 @@ function formatDateTime(date: Date | null, dateFormat: string, timeFormat: '12h'
  * DateTimePickerRenderer - Renders an interactive datetime picker
  */
 export class DateTimePickerRenderer implements CellRenderer {
+  readonly cacheable = false;
   private options: ResolvedDateTimePickerOptions;
   private instances: WeakMap<
     HTMLElement,

@@ -5,7 +5,7 @@
  */
 
 import type { CellRenderer, RenderParams } from '../renderer.interface';
-import { parseDate, formatDateTime, getDateLabel, formatTime } from '../../../datetime-core';
+import { parseDate, formatDate, getDateLabel, formatTime } from '../../../datetime-core';
 
 export type TimeFormat = '12h' | '24h';
 
@@ -33,14 +33,17 @@ function formatDateTimeValue(
   date: Date,
   dateFormat: string,
   timeFormat: TimeFormat,
+  showSeconds: boolean,
   separator: string,
   useRelativeLabels: boolean
 ): string {
   const dateStr = useRelativeLabels
     ? getDateLabel(date, dateFormat)
-    : formatDateTime(date, dateFormat, 'HH:mm').split(' ')[0]; // Just date part
+    : formatDate(date, dateFormat);
 
-  const timeStr = formatTime(date, timeFormat === '24h');
+  const timeStr = showSeconds
+    ? formatDate(date, timeFormat === '24h' ? 'HH:mm:ss' : 'h:mm:ss A')
+    : formatTime(date, timeFormat === '24h');
 
   return `${dateStr}${separator}${timeStr}`;
 }
@@ -75,6 +78,7 @@ export class DateTimeRenderer implements CellRenderer {
         value,
         this.options.dateFormat,
         this.options.timeFormat,
+        this.options.showSeconds,
         this.options.separator,
         this.options.useRelativeLabels
       );
@@ -96,6 +100,7 @@ export class DateTimeRenderer implements CellRenderer {
         value,
         this.options.dateFormat,
         this.options.timeFormat,
+        this.options.showSeconds,
         this.options.separator,
         this.options.useRelativeLabels
       );

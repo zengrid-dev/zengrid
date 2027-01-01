@@ -39,7 +39,34 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
           getTotalPages: () => 0,
           update: () => {},
         });
-        return { teardown: [] };
+        const teardown = () => {
+        if (paginationTop) {
+          paginationTop.innerHTML = '';
+          if (ownsTopHost) paginationTop.remove();
+          paginationTop = null;
+          ownsTopHost = false;
+        }
+        if (paginationBottom) {
+          paginationBottom.innerHTML = '';
+          if (ownsBottomHost) paginationBottom.remove();
+          paginationBottom = null;
+          ownsBottomHost = false;
+        }
+        if (scrollContainerEl) {
+          if (savedScrollTopStyle !== null) {
+            scrollContainerEl.style.top = savedScrollTopStyle;
+            savedScrollTopStyle = null;
+          }
+          if (savedScrollBottomStyle !== null) {
+            scrollContainerEl.style.bottom = savedScrollBottomStyle;
+            savedScrollBottomStyle = null;
+          }
+          scrollContainerEl = null;
+        }
+        paginator.destroy();
+      };
+
+      return { teardown: [teardown] };
       }
 
       const paginator = new Paginator(options.pagination);
@@ -74,7 +101,11 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
 
       let paginationTop: HTMLElement | null = null;
       let paginationBottom: HTMLElement | null = null;
+      let ownsTopHost = false;
+      let ownsBottomHost = false;
       let scrollContainerEl: HTMLElement | null = null;
+      let savedScrollTopStyle: string | null = null;
+      let savedScrollBottomStyle: string | null = null;
       let headerHeightPx = 0;
 
       // Create the bar's host element(s) inside the grid DOM and reserve layout
@@ -103,12 +134,16 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
         };
 
         if (position === 'top' || position === 'both') {
+          savedScrollTopStyle = scrollContainer.style.top;
           paginationTop = makeHost();
+          ownsTopHost = true;
           paginationTop.style.top = `${headerHeightPx}px`;
           scrollContainer.style.top = `${headerHeightPx + PAGINATION_BAR_HEIGHT}px`;
         }
         if (position === 'bottom' || position === 'both') {
+          savedScrollBottomStyle = scrollContainer.style.bottom;
           paginationBottom = makeHost();
+          ownsBottomHost = true;
           paginationBottom.style.bottom = '0';
           scrollContainer.style.bottom = `${PAGINATION_BAR_HEIGHT}px`;
         }
@@ -139,10 +174,22 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
         }
       }
 
+      function getEffectiveRowCount(): number {
+        if (isFrontend) {
+          const filtered = store.getUnphased('pipeline.filter') as number[] | undefined;
+          if (filtered) return filtered.length;
+          const sorted = store.getUnphased('pipeline.sort') as number[] | undefined;
+          if (sorted) return sorted.length;
+          const indices = store.getUnphased('rows.indices') as number[] | undefined;
+          if (indices) return indices.length;
+        }
+        return (store.get('rows.count') as number) ?? options.rowCount;
+      }
+
       function getTotalPages(): number {
         const pageSize = store.get('pagination.pageSize') as number;
         if (pageSize <= 0) return 0;
-        const rowCount = (store.get('rows.count') as number) ?? options.rowCount;
+        const rowCount = getEffectiveRowCount();
         if (rowCount <= 0) return 0;
         return Math.ceil(rowCount / pageSize);
       }
@@ -165,7 +212,7 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
         const currentPage = store.get('pagination.currentPage') as number;
         const pageSize = store.get('pagination.pageSize') as number;
         const totalPages = store.get('pagination.totalPages') as number;
-        const totalRows = (store.get('rows.count') as number) ?? options.rowCount;
+        const totalRows = getEffectiveRowCount();
 
         const state = {
           currentPage,
@@ -184,14 +231,12 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
           onPreviousPage: () => store.exec('pagination:previousPage'),
         };
 
-        const paginationElement = paginator.render(state, handlers);
-
         if (
           paginationTop &&
           (options.pagination?.position === 'top' || options.pagination?.position === 'both')
         ) {
           paginationTop.innerHTML = '';
-          paginationTop.appendChild(paginationElement.cloneNode(true));
+          paginationTop.appendChild(paginator.render(state, handlers));
         }
 
         if (
@@ -201,7 +246,7 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
             !options.pagination?.position)
         ) {
           paginationBottom.innerHTML = '';
-          paginationBottom.appendChild(paginationElement);
+          paginationBottom.appendChild(paginator.render(state, handlers));
         }
 
         reflowContainers();
@@ -292,6 +337,8 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
         (top: HTMLElement | null, bottom: HTMLElement | null) => {
           paginationTop = top;
           paginationBottom = bottom;
+          ownsTopHost = false;
+          ownsBottomHost = false;
         },
         'pagination'
       );
@@ -313,7 +360,34 @@ export function createPaginationPlugin(opts: PaginationPluginOptions): GridPlugi
           store.exec('pagination:setContainers', top, bottom),
       });
 
-      return { teardown: [] };
+      const teardown = () => {
+        if (paginationTop) {
+          paginationTop.innerHTML = '';
+          if (ownsTopHost) paginationTop.remove();
+          paginationTop = null;
+          ownsTopHost = false;
+        }
+        if (paginationBottom) {
+          paginationBottom.innerHTML = '';
+          if (ownsBottomHost) paginationBottom.remove();
+          paginationBottom = null;
+          ownsBottomHost = false;
+        }
+        if (scrollContainerEl) {
+          if (savedScrollTopStyle !== null) {
+            scrollContainerEl.style.top = savedScrollTopStyle;
+            savedScrollTopStyle = null;
+          }
+          if (savedScrollBottomStyle !== null) {
+            scrollContainerEl.style.bottom = savedScrollBottomStyle;
+            savedScrollBottomStyle = null;
+          }
+          scrollContainerEl = null;
+        }
+        paginator.destroy();
+      };
+
+      return { teardown: [teardown] };
     },
   };
 }

@@ -1,5 +1,5 @@
 import type { CellRenderer, RenderParams } from '../renderer.interface';
-import { SimpleLRUCache } from '../renderer-utils';
+import { SimpleLRUCache, sanitizeHexColor } from '../renderer-utils';
 
 /**
  * Date range value type
@@ -75,6 +75,8 @@ export interface DateRangeRendererOptions {
  * ```
  */
 export class DateRangeRenderer implements CellRenderer {
+  readonly cacheable = false;
+  private currentParams: WeakMap<HTMLElement, RenderParams> = new WeakMap();
   private options: Required<
     Omit<DateRangeRendererOptions, 'timeZone' | 'onClick' | 'startColor' | 'endColor'>
   > & {
@@ -135,8 +137,9 @@ export class DateRangeRenderer implements CellRenderer {
     // Create start date element
     const startDate = document.createElement('span');
     startDate.className = 'zg-date-range-start';
-    if (this.options.startColor) {
-      startDate.style.color = this.options.startColor;
+    const safeStart = sanitizeHexColor(this.options.startColor);
+    if (safeStart) {
+      startDate.style.color = safeStart;
     }
     container.appendChild(startDate);
 
@@ -149,8 +152,9 @@ export class DateRangeRenderer implements CellRenderer {
     // Create end date element
     const endDate = document.createElement('span');
     endDate.className = 'zg-date-range-end';
-    if (this.options.endColor) {
-      endDate.style.color = this.options.endColor;
+    const safeEnd = sanitizeHexColor(this.options.endColor);
+    if (safeEnd) {
+      endDate.style.color = safeEnd;
     }
     container.appendChild(endDate);
 
@@ -173,8 +177,9 @@ export class DateRangeRenderer implements CellRenderer {
     if (this.options.onClick) {
       const handler = (e: Event) => {
         e.stopPropagation();
-        const range = this.parseRange(params.value);
-        this.options.onClick!(range, params);
+        const currentParams = this.currentParams.get(element) ?? params;
+        const range = this.parseRange(currentParams.value);
+        this.options.onClick!(range, currentParams);
       };
       container.addEventListener('click', handler);
       this.eventHandlers.set(element, handler);
@@ -189,6 +194,7 @@ export class DateRangeRenderer implements CellRenderer {
    * Update existing date range - called on value/state changes
    */
   update(element: HTMLElement, params: RenderParams): void {
+    this.currentParams.set(element, params);
     const container = element.querySelector('.zg-date-range-wrapper') as HTMLElement;
     if (!container) return;
 
@@ -281,6 +287,7 @@ export class DateRangeRenderer implements CellRenderer {
       this.eventHandlers.delete(element);
     }
 
+    this.currentParams.delete(element);
     element.innerHTML = '';
     element.classList.remove('zg-cell-date-range');
   }
@@ -441,20 +448,28 @@ export class DateRangeRenderer implements CellRenderer {
       margin: 2px;
     `;
 
+    const safeStart = sanitizeHexColor(this.options.startColor);
+    const safeEnd = sanitizeHexColor(this.options.endColor);
+    const startBg =
+      safeStart && safeStart.length === 7 ? `${safeStart}20` : safeStart ?? '#e3f2fd';
+    const endBg = safeEnd && safeEnd.length === 7 ? `${safeEnd}20` : safeEnd ?? '#f3e5f5';
+    const startFg = safeStart ?? '#1976d2';
+    const endFg = safeEnd ?? '#7b1fa2';
+
     startSpan.style.cssText =
       chipStyle +
       `
-      background: ${this.options.startColor ? this.options.startColor + '20' : '#e3f2fd'};
-      color: ${this.options.startColor ?? '#1976d2'};
-      border: 1px solid ${this.options.startColor ?? '#1976d2'};
+      background: ${startBg};
+      color: ${startFg};
+      border: 1px solid ${startFg};
     `;
 
     endSpan.style.cssText =
       chipStyle +
       `
-      background: ${this.options.endColor ? this.options.endColor + '20' : '#f3e5f5'};
-      color: ${this.options.endColor ?? '#7b1fa2'};
-      border: 1px solid ${this.options.endColor ?? '#7b1fa2'};
+      background: ${endBg};
+      color: ${endFg};
+      border: 1px solid ${endFg};
     `;
   }
 

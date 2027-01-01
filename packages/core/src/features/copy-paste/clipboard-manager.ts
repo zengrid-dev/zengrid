@@ -1,6 +1,13 @@
 import type { CellRange } from '../../types';
 import type { EventEmitter } from '../../events/event-emitter';
 import type { GridEvents } from '../../events/grid-events';
+import { parseTSV, serializeTSV } from './tsv-codec';
+
+export interface ClipboardCellEdit {
+  readonly row: number;
+  readonly col: number;
+  readonly value: any;
+}
 
 /**
  * Clipboard manager options
@@ -20,6 +27,12 @@ export interface ClipboardManagerOptions {
    * Callback to set cell value
    */
   setValue: (row: number, col: number, value: any) => void;
+
+  /**
+   * Optional batch callback invoked once per paste/cut gesture.
+   * Allows routing an entire clipboard gesture through one engine/undo batch.
+   */
+  setBatch?: (edits: ReadonlyArray<ClipboardCellEdit>, kind: 'paste' | 'cut') => void;
 
   /**
    * Callback to delete cell value
@@ -79,6 +92,7 @@ export class ClipboardManager {
   private events?: EventEmitter<GridEvents>;
   private getValue: (row: number, col: number) => any;
   private setValue: (row: number, col: number, value: any) => void;
+  private setBatch?: (edits: ReadonlyArray<ClipboardCellEdit>, kind: 'paste' | 'cut') => void;
   private deleteValue?: (row: number, col: number) => void;
   private includeHeaders: boolean;
   private getColumnHeader?: (col: number) => string;
@@ -89,6 +103,7 @@ export class ClipboardManager {
     this.events = options.events;
     this.getValue = options.getValue;
     this.setValue = options.setValue;
+    this.setBatch = options.setBatch;
     this.deleteValue = options.deleteValue;
     this.includeHeaders = options.includeHeaders ?? false;
     this.getColumnHeader = options.getColumnHeader;
@@ -112,16 +127,17 @@ export class ClipboardManager {
   }
 
   /**
-   * Copy selected ranges to clipboard
-   * @param ranges - Ranges to copy
+   * Copy selected ranges to clipboard.
+   * Returns `true` if clipboard write succeeded, `false` otherwise.
    */
-  async copy(ranges: CellRange[]): Promise<void> {
-    if (ranges.length === 0) return;
+  async copy(ranges: CellRange[]): Promise<boolean> {
+    if (ranges.length === 0) return false;
 
     const data = this.extractData(ranges);
     const tsvText = this.toTSV(data);
     const htmlText = this.toHTML(data);
 
+    let copied = false;
     try {
       // Write to clipboard with multiple formats
       await navigator.clipboard.write([
@@ -130,57 +146,72 @@ export class ClipboardManager {
           'text/html': new Blob([htmlText], { type: 'text/html' }),
         }),
       ]);
-
-      // Emit event
-      if (this.events) {
-        this.events.emit('copy', {
-          ranges,
-          data: tsvText,
-        });
-      }
+      copied = true;
     } catch (error) {
       console.error('Failed to copy to clipboard:', error);
 
       // Fallback to older API
       try {
         await navigator.clipboard.writeText(tsvText);
+        copied = true;
       } catch (fallbackError) {
         console.error('Fallback copy also failed:', fallbackError);
       }
     }
+
+    if (copied && this.events) {
+      this.events.emit('copy', {
+        ranges,
+        data: tsvText,
+      });
+    }
+    return copied;
   }
 
   /**
-   * Cut selected ranges to clipboard (copy + delete)
-   * @param ranges - Ranges to cut
+   * Cut selected ranges to clipboard (copy + delete).
+   * Aborts without deleting cells or emitting `cut` if `copy()` fails.
    */
-  async cut(ranges: CellRange[]): Promise<void> {
-    if (ranges.length === 0) return;
+  async cut(ranges: CellRange[]): Promise<boolean> {
+    if (ranges.length === 0) return false;
 
-    // Copy first
-    await this.copy(ranges);
+    const copied = await this.copy(ranges);
+    if (!copied) return false;
 
-    // Then delete values
+    const seen = new Set<string>();
+    const edits: ClipboardCellEdit[] = [];
+
     for (const rawRange of ranges) {
       const range = this.clampRange(rawRange);
       for (let row = range.startRow; row <= range.endRow; row++) {
         for (let col = range.startCol; col <= range.endCol; col++) {
-          if (this.deleteValue) {
-            this.deleteValue(row, col);
-          } else {
-            this.setValue(row, col, null);
-          }
+          const key = `${row}:${col}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          edits.push({ row, col, value: null });
         }
       }
     }
 
-    // Emit event
+    if (this.setBatch && !this.deleteValue) {
+      this.setBatch(edits, 'cut');
+    } else {
+      for (const edit of edits) {
+        if (this.deleteValue) {
+          this.deleteValue(edit.row, edit.col);
+        } else {
+          this.setValue(edit.row, edit.col, null);
+        }
+      }
+    }
+
     if (this.events) {
       this.events.emit('cut', {
         ranges,
         data: '', // Already emitted in copy
       });
     }
+    return true;
   }
 
   /**
@@ -240,17 +271,31 @@ export class ClipboardManager {
     let maxRow = -Infinity;
     let minCol = Infinity;
     let maxCol = -Infinity;
+    const rangesByRow = new Map<number, Array<[number, number]>>();
     for (const r of ranges) {
+      if (r.startRow > r.endRow || r.startCol > r.endCol) continue;
       if (r.startRow < minRow) minRow = r.startRow;
       if (r.endRow > maxRow) maxRow = r.endRow;
       if (r.startCol < minCol) minCol = r.startCol;
       if (r.endCol > maxCol) maxCol = r.endCol;
+      for (let row = r.startRow; row <= r.endRow; row++) {
+        let spans = rangesByRow.get(row);
+        if (!spans) {
+          spans = [];
+          rangesByRow.set(row, spans);
+        }
+        spans.push([r.startCol, r.endCol]);
+      }
     }
+    if (minRow > maxRow || minCol > maxCol) return [];
 
-    const inSelection = (row: number, col: number): boolean =>
-      ranges.some(
-        (r) => row >= r.startRow && row <= r.endRow && col >= r.startCol && col <= r.endCol
-      );
+    const inRowSpans = (spans: Array<[number, number]> | undefined, col: number): boolean => {
+      if (!spans) return false;
+      for (const [start, end] of spans) {
+        if (col >= start && col <= end) return true;
+      }
+      return false;
+    };
 
     const data: any[][] = [];
 
@@ -265,9 +310,10 @@ export class ClipboardManager {
 
     // Extract cell values across the bounding box
     for (let row = minRow; row <= maxRow; row++) {
+      const spans = rangesByRow.get(row);
       const rowData: any[] = [];
       for (let col = minCol; col <= maxCol; col++) {
-        rowData.push(inSelection(row, col) ? this.getValue(row, col) : null);
+        rowData.push(inRowSpans(spans, col) ? this.getValue(row, col) : null);
       }
       data.push(rowData);
     }
@@ -279,19 +325,7 @@ export class ClipboardManager {
    * Convert data to TSV format
    */
   private toTSV(data: any[][]): string {
-    return data.map((row) => row.map((cell) => this.formatCellForTSV(cell)).join('\t')).join('\n');
-  }
-
-  /**
-   * Format cell value for TSV
-   */
-  private formatCellForTSV(value: any): string {
-    if (value == null) return '';
-
-    const str = String(value);
-
-    // Escape tabs and newlines
-    return str.replace(/\t/g, ' ').replace(/\n/g, ' ');
+    return serializeTSV(data);
   }
 
   /**
@@ -331,8 +365,7 @@ export class ClipboardManager {
    * Parse TSV text to 2D array
    */
   private parseTSV(text: string): any[][] {
-    const lines = text.split(/\r?\n/);
-    return lines.map((line) => line.split('\t'));
+    return parseTSV(text);
   }
 
   /**
@@ -368,14 +401,29 @@ export class ClipboardManager {
   }
 
   /**
-   * Paste data at target location
+   * Paste data at target location, clamped to grid bounds and batched when supported.
    */
   private pasteData(data: any[][], targetRow: number, targetCol: number): void {
+    const maxRow = this.getRowCount ? this.getRowCount() - 1 : Infinity;
+    const maxCol = this.getColumnCount ? this.getColumnCount() - 1 : Infinity;
+    const edits: ClipboardCellEdit[] = [];
+
     for (let i = 0; i < data.length; i++) {
+      const rowIdx = targetRow + i;
+      if (rowIdx < 0 || rowIdx > maxRow) continue;
       const row = data[i];
       for (let j = 0; j < row.length; j++) {
-        const value = row[j];
-        this.setValue(targetRow + i, targetCol + j, value);
+        const colIdx = targetCol + j;
+        if (colIdx < 0 || colIdx > maxCol) continue;
+        edits.push({ row: rowIdx, col: colIdx, value: row[j] });
+      }
+    }
+
+    if (this.setBatch) {
+      this.setBatch(edits, 'paste');
+    } else {
+      for (const edit of edits) {
+        this.setValue(edit.row, edit.col, edit.value);
       }
     }
 

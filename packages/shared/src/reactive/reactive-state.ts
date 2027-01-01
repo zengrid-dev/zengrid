@@ -5,25 +5,6 @@
  * Observable state with targeted subscriptions (O(m) vs O(n)).
  * Supports dependency injection for testing and customization.
  *
- * @example
- * ```typescript
- * // Inheritance (backward compatible)
- * class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
- *   setWidth(id: string, width: number): void {
- *     this.setState(id, { ...state, width }, event);
- *   }
- * }
- *
- * // Composition with DI (new, flexible)
- * class ColumnModel {
- *   constructor(private state: IReactiveState<ColumnState, ColumnEvent>) {}
- * }
- *
- * // Can inject custom implementation
- * const model = new ColumnModel(new ReactiveState());
- * const testModel = new ColumnModel(mockState);
- * ```
- *
  * @template T - State value type
  * @template E - Event type
  */
@@ -64,16 +45,12 @@ export class ReactiveState<T, E> implements IReactiveState<T, E> {
     }
   }
 
-  /**
-   * Subscribe to specific key changes (targeted O(m))
-   */
+  /** Subscribe to specific key changes (targeted O(m)) */
   subscribeToKey(key: string, subscriber: ISubscriber<E>): () => void {
     return this.subscriptions.subscribeToKey(key, subscriber);
   }
 
-  /**
-   * Subscribe to all state changes (global observer)
-   */
+  /** Subscribe to all state changes (global observer) */
   subscribeGlobal(subscriber: ISubscriber<E>): () => void {
     return this.subscriptions.subscribeGlobal(subscriber);
   }
@@ -91,6 +68,10 @@ export class ReactiveState<T, E> implements IReactiveState<T, E> {
       this.eventHistory.push(event);
     }
 
+    this.notifyChange(key, event);
+  }
+
+  private notifyChange(key: string, event: E): void {
     if (this.batching.isBatching()) {
       this.batching.addEvent(key, event);
     } else {
@@ -140,56 +121,37 @@ export class ReactiveState<T, E> implements IReactiveState<T, E> {
     this.subscriptions.notifyBatch(grouped);
   }
 
-  /**
-   * Get state for key
-   */
+  /** Get state for key */
   protected getState(key: string): T | undefined {
     return this.state.get(key);
   }
 
-  /**
-   * Get all state
-   */
+  /** Get all state */
   protected getAllState(): Map<string, T> {
     return new Map(this.state);
   }
 
-  /**
-   * Check if key has state
-   */
+  /** Check if key has state */
   protected hasState(key: string): boolean {
     return this.state.has(key);
   }
 
-  /**
-   * Delete state for key and optionally notify
-   */
+  /** Remove an existing entry immediately, respecting any outer notification batch. */
   protected deleteState(key: string, event?: E): void {
-    this.state.delete(key);
-
-    // Notify subscribers if event provided
-    if (event) {
-      this.subscriptions.notifyKey(key, event);
-    }
+    if (this.state.delete(key) && event !== undefined) this.notifyChange(key, event);
   }
 
-  /**
-   * Get all state keys
-   */
+  /** Get all state keys */
   protected getKeys(): string[] {
     return Array.from(this.state.keys());
   }
 
-  /**
-   * Get subscriber count for key
-   */
+  /** Get subscriber count for key */
   getSubscriberCount(key: string): number {
     return this.subscriptions.getKeySubscriberCount(key);
   }
 
-  /**
-   * Get global subscriber count
-   */
+  /** Get global subscriber count */
   getGlobalSubscriberCount(): number {
     return this.subscriptions.getGlobalSubscriberCount();
   }
@@ -202,24 +164,18 @@ export class ReactiveState<T, E> implements IReactiveState<T, E> {
     return this.eventHistory?.toArray() ?? [];
   }
 
-  /**
-   * Get last N events from history
-   */
+  /** Get last N events from history */
   getLastEvents(count: number): E[] {
     const history = this.getEventHistory();
     return history.slice(-count);
   }
 
-  /**
-   * Clear event history
-   */
+  /** Clear event history */
   clearEventHistory(): void {
     this.eventHistory?.clear();
   }
 
-  /**
-   * Clear all state and subscribers
-   */
+  /** Clear all state and subscribers */
   destroy(): void {
     this.state.clear();
     this.subscriptions.clear();

@@ -96,7 +96,7 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
    * Transform field-based filter state to REST format
    */
   transform(state: FieldFilterState): RESTFilterExport {
-    if (!state.root || state.root.conditions.length === 0) {
+    if (!state.root || !hasGroupContent(state.root)) {
       return {
         queryString: '',
         params: {},
@@ -105,9 +105,10 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
     }
 
     const params: Record<string, string> = {};
-    this.processGroup(state.root, params);
+    const repeatParams: Record<string, string[]> = {};
+    this.processGroup(state.root, params, repeatParams);
 
-    const queryString = this.buildQueryString(params);
+    const queryString = this.buildQueryString(params, repeatParams);
 
     return {
       queryString,
@@ -119,16 +120,20 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
   /**
    * Process a filter group and add parameters
    */
-  private processGroup(group: FieldFilterGroup, params: Record<string, string>): void {
+  private processGroup(
+    group: FieldFilterGroup,
+    params: Record<string, string>,
+    repeatParams: Record<string, string[]>
+  ): void {
     // Process direct conditions
     for (const condition of group.conditions) {
-      this.addConditionToParams(condition, params);
+      this.addConditionToParams(condition, params, repeatParams);
     }
 
     // Process nested groups
     if (group.groups) {
       for (const nestedGroup of group.groups) {
-        this.processGroup(nestedGroup, params);
+        this.processGroup(nestedGroup, params, repeatParams);
       }
     }
   }
@@ -138,7 +143,8 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
    */
   private addConditionToParams(
     condition: FieldFilterCondition,
-    params: Record<string, string>
+    params: Record<string, string>,
+    repeatParams: Record<string, string[]>
   ): void {
     const field = this.options.fieldTransform(condition.field);
     const operator = condition.operator as StandardFilterOperator;
@@ -157,7 +163,7 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
       if (values.length === 0) {
         return;
       }
-      this.addArrayParam(field, operator, values, params);
+      this.addArrayParam(field, operator, values, params, repeatParams);
       return;
     }
 
@@ -205,7 +211,8 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
     field: string,
     operator: StandardFilterOperator,
     values: any[],
-    params: Record<string, string>
+    params: Record<string, string>,
+    repeatParams: Record<string, string[]>
   ): void {
     // Filter out undefined/null values unless explicitly needed
     const filteredValues = values.filter((v) => v !== undefined && v !== null);
@@ -230,8 +237,9 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
       }
       case 'repeat': {
         const key = this.buildParamKey(field, operator);
-        // Will be handled in buildQueryString
-        params[key] = filteredValues.map((v) => this.serializeValue(v)).join('|REPEAT|');
+        const serializedValues = filteredValues.map((v) => this.serializeValue(v));
+        repeatParams[key] = serializedValues;
+        params[key] = serializedValues.join(',');
         break;
       }
     }
@@ -257,14 +265,16 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
   /**
    * Build query string from params
    */
-  private buildQueryString(params: Record<string, string>): string {
+  private buildQueryString(
+    params: Record<string, string>,
+    repeatParams: Record<string, string[]>
+  ): string {
     const pairs: string[] = [];
 
     for (const [key, value] of Object.entries(params)) {
-      // Handle repeat format for arrays
-      if (value.includes('|REPEAT|')) {
-        const values = value.split('|REPEAT|');
-        for (const v of values) {
+      const repeated = repeatParams[key];
+      if (repeated) {
+        for (const v of repeated) {
           pairs.push(this.encodePair(key, v));
         }
       } else {
@@ -289,12 +299,31 @@ export class RESTFilterAdapter implements FilterAdapter<RESTFilterExport> {
    * Parse REST query string back to field-based filter state (optional)
    */
   parse(input: RESTFilterExport): FieldFilterState {
-    // TODO: Implement reverse parsing if needed
-    // For now, return the body as-is
+    const fields = new Set<string>();
+    collectGroupFields(input.body, fields);
     return {
       root: input.body,
-      activeFields: input.body.conditions.map((c) => c.field),
+      activeFields: Array.from(fields),
       timestamp: Date.now(),
     };
+  }
+}
+
+function hasGroupContent(group: FieldFilterGroup): boolean {
+  if (group.conditions.length > 0) return true;
+  if (group.groups) {
+    return group.groups.some((nested) => hasGroupContent(nested));
+  }
+  return false;
+}
+
+function collectGroupFields(group: FieldFilterGroup, fields: Set<string>): void {
+  for (const condition of group.conditions) {
+    fields.add(condition.field);
+  }
+  if (group.groups) {
+    for (const nested of group.groups) {
+      collectGroupFields(nested, fields);
+    }
   }
 }

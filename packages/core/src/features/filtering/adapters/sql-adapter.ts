@@ -127,7 +127,7 @@ export class SQLFilterAdapter implements FilterAdapter<SQLFilterExport> {
     this.namedParams = {};
     this.paramCounter = 0;
 
-    if (!state.root || state.root.conditions.length === 0) {
+    if (!state.root || !hasGroupContent(state.root)) {
       return {
         whereClause: '',
         positionalParams: [],
@@ -306,17 +306,31 @@ export class SQLFilterAdapter implements FilterAdapter<SQLFilterExport> {
   }
 
   /**
-   * Quote field identifier
+   * Quote and validate a field identifier
    */
   private quoteField(field: string): string {
+    if (typeof field !== 'string' || field.length === 0 || field.includes('\0')) {
+      throw new Error(`Invalid SQL identifier: "${String(field)}"`);
+    }
+
     if (!this.options.quoteIdentifiers) {
+      const segments = field.split('.');
+      for (const seg of segments) {
+        if (!SQL_IDENTIFIER_RE.test(seg)) {
+          throw new Error(`Invalid SQL identifier: "${field}"`);
+        }
+      }
       return field;
     }
 
     const quote = this.options.identifierQuote;
+    if (!ALLOWED_IDENTIFIER_QUOTES.has(quote)) {
+      throw new Error(`Invalid SQL identifier quote: "${quote}"`);
+    }
     const closeQuote = quote === '[' ? ']' : quote;
+    const escaped = field.split(closeQuote).join(closeQuote + closeQuote);
 
-    return `${quote}${field}${closeQuote}`;
+    return `${quote}${escaped}${closeQuote}`;
   }
 
   /**
@@ -327,16 +341,27 @@ export class SQLFilterAdapter implements FilterAdapter<SQLFilterExport> {
     const originalStyle = this.options.paramStyle;
     this.options.paramStyle = 'named';
 
-    // Reset params
-    this.positionalParams = [];
-    this.namedParams = {};
-    this.paramCounter = 0;
+    try {
+      // Reset params
+      this.positionalParams = [];
+      this.namedParams = {};
+      this.paramCounter = 0;
 
-    const namedSql = this.processGroup(group);
-
-    // Restore original style
-    this.options.paramStyle = originalStyle;
-
-    return namedSql;
+      return this.processGroup(group);
+    } finally {
+      // Restore original style even if a transform/validator throws
+      this.options.paramStyle = originalStyle;
+    }
   }
+}
+
+const SQL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ALLOWED_IDENTIFIER_QUOTES = new Set(['"', '`', '[']);
+
+function hasGroupContent(group: FieldFilterGroup): boolean {
+  if (group.conditions.length > 0) return true;
+  if (group.groups) {
+    return group.groups.some((nested) => hasGroupContent(nested));
+  }
+  return false;
 }

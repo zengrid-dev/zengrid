@@ -1,12 +1,43 @@
 import type { FilterPopupOptions } from './filter-ui-types';
-import type { OperatorOption } from './filter-ui-types';
+import type { PartApplier } from './filter-popup-customize';
 
-export interface ConditionRow {
-  element: HTMLElement;
-  operatorSelect: HTMLSelectElement;
-  valueInput: HTMLInputElement;
-  valueInputTo: HTMLInputElement;
-  removeBtn: HTMLButtonElement;
+export function createHeader(
+  options: FilterPopupOptions,
+  applyPart?: PartApplier
+): {
+  header: HTMLElement;
+  title: HTMLElement;
+  closeBtn: HTMLButtonElement;
+} {
+  const rawHeader = document.createElement('div');
+  rawHeader.className = 'zg-filter-popup__header';
+
+  const rawTitle = createTitle(options);
+  const title = applyPart ? applyPart('title', rawTitle) : rawTitle;
+
+  const rawCloseBtn = createButton('zg-filter-popup__btn zg-filter-popup__close', '×');
+  rawCloseBtn.setAttribute('aria-label', 'Close filter');
+  const closeBtn = applyPart ? applyPart('close', rawCloseBtn) : rawCloseBtn;
+
+  rawHeader.appendChild(title);
+  rawHeader.appendChild(closeBtn);
+  const header = applyPart ? applyPart('header', rawHeader) : rawHeader;
+  return { header, title, closeBtn };
+}
+
+export function createMatchControl(
+  initial: 'AND' | 'OR',
+  applyPart?: PartApplier
+): {
+  row: HTMLElement;
+  getValue: () => 'AND' | 'OR';
+} {
+  const { row: rawRow, select } = createLogicRow(initial);
+  const row = applyPart ? applyPart('match', rawRow) : rawRow;
+  return {
+    row,
+    getValue: () => (select.value === 'OR' ? 'OR' : 'AND'),
+  };
 }
 
 export function createTitle(options: FilterPopupOptions): HTMLElement {
@@ -31,56 +62,11 @@ export function createLogicRow(initial: 'AND' | 'OR'): {
   return { row, select };
 }
 
-export function createConditionRow(
-  condition: { operator: string; value?: any } | undefined,
-  operators: OperatorOption[],
-  dropdownType: string,
-  onRemove: () => void
-): ConditionRow {
-  const element = document.createElement('div');
-  element.className = 'zg-filter-popup__condition';
-  const operatorSelect = createOperatorSelect(operators);
-  const valueInput = createValueInput(dropdownType);
-  const valueInputTo = createValueInput(dropdownType);
-  valueInputTo.style.display = 'none';
-  const removeBtn = createButton('zg-filter-popup__btn zg-filter-popup__btn--remove', 'Remove');
-
-  appendRow(element, 'Operator', operatorSelect);
-  appendRow(element, 'Value', valueInput, valueInputTo);
-  const actions = document.createElement('div');
-  actions.className = 'zg-filter-popup__condition-actions';
-  actions.appendChild(removeBtn);
-  element.appendChild(actions);
-
-  const updateInputs = () => {
-    const valueCount = operators.find((op) => op.value === operatorSelect.value)?.valueCount ?? 1;
-    valueInput.style.display = valueCount === 0 ? 'none' : '';
-    valueInputTo.style.display = valueCount === 2 ? '' : 'none';
-  };
-  operatorSelect.addEventListener('change', updateInputs);
-  removeBtn.addEventListener('click', onRemove);
-  applyConditionValue(condition, operatorSelect, valueInput, valueInputTo);
-  updateInputs();
-  return { element, operatorSelect, valueInput, valueInputTo, removeBtn };
-}
-
 export function createValueInput(dropdownType: string): HTMLInputElement {
   const input = document.createElement('input');
   input.className = 'zg-filter-popup__input';
   input.type = dropdownType === 'number' ? 'number' : dropdownType === 'date' ? 'date' : 'text';
   return input;
-}
-
-function createOperatorSelect(operators: OperatorOption[]): HTMLSelectElement {
-  const select = document.createElement('select');
-  select.className = 'zg-filter-popup__select';
-  operators.forEach((op) => {
-    const option = document.createElement('option');
-    option.value = op.value;
-    option.textContent = op.label;
-    select.appendChild(option);
-  });
-  return select;
 }
 
 export function createButton(className: string, text: string): HTMLButtonElement {
@@ -103,17 +89,20 @@ export function appendRow(
   parent.appendChild(row);
 }
 
-export function createActions(): {
+export function createActions(applyPart?: PartApplier): {
   actions: HTMLElement;
   applyBtn: HTMLButtonElement;
   clearBtn: HTMLButtonElement;
 } {
-  const actions = document.createElement('div');
-  actions.className = 'zg-filter-popup__actions';
-  const applyBtn = createButton('zg-filter-popup__btn primary', 'Apply');
-  const clearBtn = createButton('zg-filter-popup__btn', 'Clear');
-  actions.appendChild(applyBtn);
-  actions.appendChild(clearBtn);
+  const rawActions = document.createElement('div');
+  rawActions.className = 'zg-filter-popup__actions';
+  const rawApplyBtn = createButton('zg-filter-popup__btn primary', 'Apply');
+  const rawClearBtn = createButton('zg-filter-popup__btn', 'Clear');
+  const applyBtn = applyPart ? applyPart('applyBtn', rawApplyBtn) : rawApplyBtn;
+  const clearBtn = applyPart ? applyPart('clearBtn', rawClearBtn) : rawClearBtn;
+  rawActions.appendChild(applyBtn);
+  rawActions.appendChild(clearBtn);
+  const actions = applyPart ? applyPart('actions', rawActions) : rawActions;
   return { actions, applyBtn, clearBtn };
 }
 

@@ -1,176 +1,112 @@
+import { DependencyGraph as SharedDependencyGraph, type NodeId } from '@zengrid/shared';
+
 /**
- * Simple Dependency Graph for managing hierarchical dependencies
- * Used for column group hierarchy management
+ * Compatibility facade over `@zengrid/shared`'s canonical `DependencyGraph`.
+ * Preserves the historical generic `<T = string>` API, `getNodes()`, `hasCycle()`,
+ * `topologicalSort(): T[] | null`, and `size()` without duplicating graph algorithms.
  */
 export class DependencyGraph<T = string> {
-  private nodes: Map<T, Set<T>> = new Map();
-  private reverseNodes: Map<T, Set<T>> = new Map();
+  private readonly inner = new SharedDependencyGraph({
+    allowSelfLoops: false,
+    throwOnCycle: false,
+  });
+  private readonly idToNode = new Map<string, T>();
+  private readonly nodeToId = new Map<T, string>();
+  private nextId = 0;
 
-  /**
-   * Add a node to the graph
-   */
+  private keyFor(node: T): string {
+    const existing = this.nodeToId.get(node);
+    if (existing !== undefined) return existing;
+    const key = typeof node === 'string' ? `s:${node}` : `o:${this.nextId++}`;
+    this.nodeToId.set(node, key);
+    this.idToNode.set(key, node);
+    return key;
+  }
+
+  private lookupKey(node: T): string | undefined {
+    return this.nodeToId.get(node);
+  }
+
+  private toNodes(keys: NodeId[]): T[] {
+    const result: T[] = [];
+    for (const key of keys) {
+      const k = String(key);
+      if (this.idToNode.has(k)) {
+        result.push(this.idToNode.get(k)!);
+      }
+    }
+    return result;
+  }
+
   addNode(node: T): void {
-    if (!this.nodes.has(node)) {
-      this.nodes.set(node, new Set());
-    }
-    if (!this.reverseNodes.has(node)) {
-      this.reverseNodes.set(node, new Set());
-    }
+    this.inner.addNode(this.keyFor(node));
   }
 
-  /**
-   * Add a dependency: from depends on to
-   */
   addDependency(from: T, to: T): void {
-    this.addNode(from);
-    this.addNode(to);
-    this.nodes.get(from)!.add(to);
-    this.reverseNodes.get(to)!.add(from);
+    this.inner.addDependency(this.keyFor(from), this.keyFor(to));
   }
 
-  /**
-   * Remove a dependency
-   */
   removeDependency(from: T, to: T): void {
-    this.nodes.get(from)?.delete(to);
-    this.reverseNodes.get(to)?.delete(from);
+    const fromKey = this.lookupKey(from);
+    const toKey = this.lookupKey(to);
+    if (fromKey !== undefined && toKey !== undefined) {
+      this.inner.removeDependency(fromKey, toKey);
+    }
   }
 
-  /**
-   * Remove a node and all its dependencies
-   */
   removeNode(node: T): void {
-    // Remove dependencies to this node
-    const dependents = this.reverseNodes.get(node);
-    if (dependents) {
-      dependents.forEach((dependent) => {
-        this.nodes.get(dependent)?.delete(node);
-      });
-    }
-
-    // Remove dependencies from this node
-    const dependencies = this.nodes.get(node);
-    if (dependencies) {
-      dependencies.forEach((dependency) => {
-        this.reverseNodes.get(dependency)?.delete(node);
-      });
-    }
-
-    this.nodes.delete(node);
-    this.reverseNodes.delete(node);
+    const key = this.lookupKey(node);
+    if (key === undefined) return;
+    this.inner.removeNode(key);
+    this.nodeToId.delete(node);
+    this.idToNode.delete(key);
   }
 
-  /**
-   * Get all dependencies of a node (nodes it depends on)
-   */
   getDependencies(node: T): T[] {
-    return Array.from(this.nodes.get(node) || []);
+    const key = this.lookupKey(node);
+    return key === undefined ? [] : this.toNodes(this.inner.getDependencies(key));
   }
 
-  /**
-   * Get all dependents of a node (nodes that depend on it)
-   */
   getDependents(node: T): T[] {
-    return Array.from(this.reverseNodes.get(node) || []);
+    const key = this.lookupKey(node);
+    return key === undefined ? [] : this.toNodes(this.inner.getDependents(key));
   }
 
-  /**
-   * Check if the graph has a cycle
-   */
+  wouldCreateCycle(from: T, to: T): boolean {
+    const fromKey = this.lookupKey(from);
+    const toKey = this.lookupKey(to);
+    if (from === to) return true;
+    if (fromKey === undefined || toKey === undefined) return false;
+    return this.inner.wouldCreateCycle(fromKey, toKey);
+  }
+
   hasCycle(): boolean {
-    const visited = new Set<T>();
-    const recursionStack = new Set<T>();
-
-    const hasCycleUtil = (node: T): boolean => {
-      visited.add(node);
-      recursionStack.add(node);
-
-      const dependencies = this.nodes.get(node) || new Set();
-      for (const dependency of dependencies) {
-        if (!visited.has(dependency)) {
-          if (hasCycleUtil(dependency)) {
-            return true;
-          }
-        } else if (recursionStack.has(dependency)) {
-          return true;
-        }
-      }
-
-      recursionStack.delete(node);
-      return false;
-    };
-
-    for (const node of this.nodes.keys()) {
-      if (!visited.has(node)) {
-        if (hasCycleUtil(node)) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    return this.inner.detectCycles().length > 0;
   }
 
-  /**
-   * Get topological sort order
-   * Returns null if graph has a cycle
-   */
   topologicalSort(): T[] | null {
-    if (this.hasCycle()) {
-      return null;
-    }
-
-    const visited = new Set<T>();
-    const stack: T[] = [];
-
-    const dfs = (node: T): void => {
-      visited.add(node);
-
-      const dependencies = this.nodes.get(node) || new Set();
-      for (const dependency of dependencies) {
-        if (!visited.has(dependency)) {
-          dfs(dependency);
-        }
-      }
-
-      stack.push(node);
-    };
-
-    for (const node of this.nodes.keys()) {
-      if (!visited.has(node)) {
-        dfs(node);
-      }
-    }
-
-    return stack.reverse();
+    const result = this.inner.topologicalSort();
+    if (result.hasCycle) return null;
+    return this.toNodes(result.order);
   }
 
-  /**
-   * Get all nodes
-   */
   getNodes(): T[] {
-    return Array.from(this.nodes.keys());
+    return this.toNodes(this.inner.getAllNodes());
   }
 
-  /**
-   * Check if node exists
-   */
   hasNode(node: T): boolean {
-    return this.nodes.has(node);
+    const key = this.lookupKey(node);
+    return key !== undefined && this.inner.hasNode(key);
   }
 
-  /**
-   * Clear all nodes and dependencies
-   */
   clear(): void {
-    this.nodes.clear();
-    this.reverseNodes.clear();
+    this.inner.clear();
+    this.idToNode.clear();
+    this.nodeToId.clear();
+    this.nextId = 0;
   }
 
-  /**
-   * Get size (number of nodes)
-   */
   size(): number {
-    return this.nodes.size;
+    return this.inner.getStats().nodeCount;
   }
 }

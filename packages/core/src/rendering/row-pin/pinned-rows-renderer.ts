@@ -37,11 +37,17 @@ const toDataEntry = (r: PinnedDataRow): DataEntry => ({
   height: r.height,
 });
 
+interface RenderedPinnedCell {
+  readonly element: HTMLElement;
+  readonly renderer: CellRenderer;
+}
+
 interface Band {
   readonly outer: HTMLElement;
   readonly inner: HTMLElement;
   readonly position: RowPinPosition;
   entries: BandEntry[];
+  rendered: RenderedPinnedCell[];
 }
 
 /**
@@ -75,7 +81,7 @@ export class PinnedRowsRenderer {
     inner.className = 'zg-pinned-cells';
     inner.style.cssText = 'position: absolute; top: 0; left: 0; will-change: transform;';
     outer.appendChild(inner);
-    return { outer, inner, position, entries: [] };
+    return { outer, inner, position, entries: [], rendered: [] };
   }
 
   /**
@@ -132,15 +138,25 @@ export class PinnedRowsRenderer {
     this.bottom.inner.style.transform = transform;
   }
 
-  private renderBand(band: Band, range: VisibleRange): void {
+  private destroyBand(band: Band): void {
+    for (const cell of band.rendered) {
+      cell.renderer.destroy(cell.element);
+    }
+    band.rendered = [];
     band.inner.replaceChildren();
+  }
+
+  private renderBand(band: Band, range: VisibleRange): void {
+    this.destroyBand(band);
     if (band.entries.length === 0) return;
     let y = 0;
     const lastCol = this.scroller.colCount - 1;
     for (const entry of band.entries) {
       const height = this.entryHeight(entry);
       for (let col = range.startCol; col < range.endCol; col++) {
-        band.inner.appendChild(this.renderCell(entry, col, y, height, lastCol, band.position));
+        const rendered = this.renderCell(entry, col, y, height, lastCol, band.position);
+        band.rendered.push(rendered);
+        band.inner.appendChild(rendered.element);
       }
       y += height;
     }
@@ -153,7 +169,7 @@ export class PinnedRowsRenderer {
     height: number,
     lastCol: number,
     position: RowPinPosition
-  ): HTMLElement {
+  ): RenderedPinnedCell {
     const isData = entry.kind === 'data';
     const element = document.createElement('div');
     element.className = `zg-cell zg-cell-pinned zg-cell-pinned-${position}`;
@@ -186,7 +202,7 @@ export class PinnedRowsRenderer {
     renderer.render(element, params);
     const cellClass = renderer.getCellClass?.(params);
     if (cellClass) element.classList.add(cellClass);
-    return element;
+    return { element, renderer };
   }
 
   private resolveRenderer(column: ColumnDef | undefined): CellRenderer {
@@ -196,8 +212,8 @@ export class PinnedRowsRenderer {
   }
 
   destroy(): void {
-    this.top.inner.replaceChildren();
-    this.bottom.inner.replaceChildren();
+    this.destroyBand(this.top);
+    this.destroyBand(this.bottom);
     this.top.outer.style.display = 'none';
     this.bottom.outer.style.display = 'none';
   }

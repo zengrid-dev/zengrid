@@ -1,5 +1,6 @@
 import type { ColumnConstraints } from '../../features/column-resize';
 import type { ColumnModel } from '../../features/columns';
+import type { ColumnStateSnapshot } from '../../types';
 import type { SlimGridContext } from '../grid-context';
 
 export interface ColumnApi {
@@ -13,11 +14,18 @@ export interface ColumnApi {
   attachDrag(headerElement: HTMLElement): void;
   detachDrag(): void;
   isDragging(): boolean;
+  /** Read current column width/visibility/order state via the column plugin. */
+  getState(): ColumnStateSnapshot[];
+  /** Apply column width/visibility/order state via the column plugin without touching sort/filter state. */
+  applyState(
+    state: ColumnStateSnapshot[],
+    options?: { applyWidth?: boolean; applyVisibility?: boolean; applyOrder?: boolean }
+  ): void;
   /**
    * The live column model — the low-level layout primitive (widths, visibility,
-   * order, pin state). Capturing and restoring that layout as a snapshot is an
-   * enterprise feature: see `@zengrid/enterprise`'s `ColumnStateManager`, which
-   * reads and writes this model.
+   * order, pin state). Basic width/visibility/order snapshots are available via
+   * `getState()` and `applyState()`; full persisted state management (presets,
+   * pin state, migrations) lives in `@zengrid/enterprise`'s `ColumnStateManager`.
    */
   getModel(): ColumnModel | null;
 }
@@ -63,6 +71,19 @@ export function createColumnApi(ctx: SlimGridContext): ColumnApi {
     isDragging(): boolean {
       const api = ctx.gridApi.getMethod('column', 'isDragging');
       return api ? api() : false;
+    },
+
+    getState(): ColumnStateSnapshot[] {
+      const api = ctx.gridApi.getMethod('column', 'getState');
+      return api ? api() : [];
+    },
+
+    applyState(
+      state: ColumnStateSnapshot[],
+      options?: { applyWidth?: boolean; applyVisibility?: boolean; applyOrder?: boolean }
+    ): void {
+      const api = ctx.gridApi.getMethod('column', 'applyState');
+      if (api) api(state, options);
     },
 
     getModel(): ColumnModel | null {

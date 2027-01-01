@@ -82,7 +82,7 @@ export interface CacheStats {
 /**
  * LRU Cache options
  */
-export interface LRUCacheOptions {
+export interface LRUCacheOptions<K = any, V = any> {
   /**
    * Maximum number of entries
    * @default 1000
@@ -98,7 +98,7 @@ export interface LRUCacheOptions {
   /**
    * Callback when an entry is evicted
    */
-  onEvict?: <K, V>(key: K, value: V) => void;
+  onEvict?: (key: K, value: V) => void;
 
   /**
    * Track access statistics

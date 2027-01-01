@@ -1,140 +1,104 @@
 import type { AdjacencyList, DFSOptions } from './graph.interface';
 
 /**
- * Depth-First Search (DFS)
- *
- * Explores as far as possible along each branch before backtracking.
- *
- * **Time Complexity:** O(V + E) where V = vertices, E = edges
- * **Space Complexity:** O(V) for the recursion stack
- *
- * **Use Cases:**
- * - Path finding
- * - Cycle detection
- * - Topological sorting
- * - Connected components
- * - Maze solving
- *
- * @example
- * ```typescript
- * const graph: AdjacencyList<string> = new Map([
- *   ['A', new Set(['B', 'C'])],
- *   ['B', new Set(['D'])],
- *   ['C', new Set(['D'])],
- *   ['D', new Set()],
- * ]);
- *
- * const visited = dfs(graph, 'A');
- * // visited: ['A', 'B', 'D', 'C'] (depth-first order)
- * ```
- *
- * @param graph - Adjacency list representation
- * @param start - Starting node
- * @param options - Traversal options
- * @returns Array of visited nodes in DFS order
+ * Iterative Depth-First Search: O(V + E), stack-safe for deep graphs.
  */
 export function dfs<T>(graph: AdjacencyList<T>, start: T, options: DFSOptions<T> = {}): T[] {
   const visited = new Set<T>();
+  const onStack = new Set<T>();
   const result: T[] = [];
-  const recursionStack = new Set<T>();
 
-  const traverse = (node: T, depth: number): void => {
-    if (visited.has(node)) return;
+  const stack: Array<{ node: T; depth: number; iter: Iterator<T> }> = [];
+  visited.add(start);
+  onStack.add(start);
+  result.push(start);
+  options.onVisit?.(start, 0);
+  stack.push({ node: start, depth: 0, iter: (graph.get(start) ?? new Set<T>()).values() });
 
-    visited.add(node);
-    recursionStack.add(node);
-    result.push(node);
-
-    options.onVisit?.(node, depth);
-
-    const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
-        if (recursionStack.has(neighbor)) {
-          // Back edge detected (cycle)
-          options.onBackEdge?.(node, neighbor);
-        } else {
-          traverse(neighbor, depth + 1);
-        }
-      }
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    const next = frame.iter.next();
+    if (next.done) {
+      onStack.delete(frame.node);
+      options.onBacktrack?.(frame.node);
+      stack.pop();
+      continue;
     }
 
-    recursionStack.delete(node);
-    options.onBacktrack?.(node);
-  };
-
-  traverse(start, 0);
+    const neighbor = next.value;
+    if (onStack.has(neighbor)) {
+      options.onBackEdge?.(frame.node, neighbor);
+    } else if (!visited.has(neighbor)) {
+      visited.add(neighbor);
+      onStack.add(neighbor);
+      result.push(neighbor);
+      options.onVisit?.(neighbor, frame.depth + 1);
+      stack.push({
+        node: neighbor,
+        depth: frame.depth + 1,
+        iter: (graph.get(neighbor) ?? new Set<T>()).values(),
+      });
+    }
+  }
 
   return result;
 }
 
-/**
- * DFS to find a path between two nodes
- *
- * @param graph - Adjacency list
- * @param start - Start node
- * @param end - End node
- * @returns Path from start to end, or empty array if no path exists
- */
+/** Iterative DFS path finder: O(V + E). */
 export function dfsPath<T>(graph: AdjacencyList<T>, start: T, end: T): T[] {
-  const visited = new Set<T>();
-  const path: T[] = [];
+  const visited = new Set<T>([start]);
+  const path: T[] = [start];
+  if (start === end) return path;
 
-  const traverse = (node: T): boolean => {
-    if (visited.has(node)) return false;
+  const stack: Array<{ node: T; iter: Iterator<T> }> = [
+    { node: start, iter: (graph.get(start) ?? new Set<T>()).values() },
+  ];
 
-    visited.add(node);
-    path.push(node);
-
-    if (node === end) return true;
-
-    const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
-        if (traverse(neighbor)) return true;
-      }
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    const next = frame.iter.next();
+    if (next.done) {
+      path.pop();
+      stack.pop();
+      continue;
     }
+    const neighbor = next.value;
+    if (visited.has(neighbor)) continue;
+    visited.add(neighbor);
+    path.push(neighbor);
+    if (neighbor === end) return path;
+    stack.push({ node: neighbor, iter: (graph.get(neighbor) ?? new Set<T>()).values() });
+  }
 
-    path.pop();
-    return false;
-  };
-
-  traverse(start);
-
-  return path;
+  return [];
 }
 
-/**
- * Detect if a graph has cycles using DFS
- *
- * @param graph - Adjacency list
- * @returns true if graph has cycles
- */
+/** Iterative cycle detection across all components: O(V + E). */
 export function hasCycle<T>(graph: AdjacencyList<T>): boolean {
-  const visited = new Set<T>();
-  const recursionStack = new Set<T>();
+  const state = new Map<T, number>(); // 1 = visiting, 2 = done
 
-  const traverse = (node: T): boolean => {
-    if (recursionStack.has(node)) return true; // Cycle detected
-    if (visited.has(node)) return false;
+  for (const root of graph.keys()) {
+    if (state.get(root) !== undefined) continue;
+    state.set(root, 1);
+    const stack: Array<{ node: T; iter: Iterator<T> }> = [
+      { node: root, iter: (graph.get(root) ?? new Set<T>()).values() },
+    ];
 
-    visited.add(node);
-    recursionStack.add(node);
-
-    const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
-        if (traverse(neighbor)) return true;
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const next = frame.iter.next();
+      if (next.done) {
+        state.set(frame.node, 2);
+        stack.pop();
+        continue;
       }
-    }
-
-    recursionStack.delete(node);
-    return false;
-  };
-
-  for (const node of graph.keys()) {
-    if (!visited.has(node)) {
-      if (traverse(node)) return true;
+      const neighbor = next.value;
+      const s = state.get(neighbor);
+      if (s === 1) return true;
+      if (s === undefined) {
+        state.set(neighbor, 1);
+        stack.push({ node: neighbor, iter: (graph.get(neighbor) ?? new Set<T>()).values() });
+      }
     }
   }
 
@@ -142,59 +106,70 @@ export function hasCycle<T>(graph: AdjacencyList<T>): boolean {
 }
 
 /**
- * Find all strongly connected components using Tarjan's algorithm
- *
- * A strongly connected component is a maximal set of vertices
- * where every vertex is reachable from every other vertex.
- *
- * @param graph - Adjacency list
- * @returns Array of strongly connected components
+ * Iterative Tarjan's Strongly Connected Components: O(V + E), zero recursion limit.
  */
 export function stronglyConnectedComponents<T>(graph: AdjacencyList<T>): T[][] {
   const index = new Map<T, number>();
   const lowLink = new Map<T, number>();
   const onStack = new Set<T>();
-  const stack: T[] = [];
+  const tarjanStack: T[] = [];
   const components: T[][] = [];
   let currentIndex = 0;
 
-  const tarjan = (node: T): void => {
-    index.set(node, currentIndex);
-    lowLink.set(node, currentIndex);
+  for (const root of graph.keys()) {
+    if (index.has(root)) continue;
+
+    const callStack: Array<{ node: T; iter: Iterator<T> }> = [];
+    index.set(root, currentIndex);
+    lowLink.set(root, currentIndex);
     currentIndex++;
-    stack.push(node);
-    onStack.add(node);
+    tarjanStack.push(root);
+    onStack.add(root);
+    callStack.push({ node: root, iter: (graph.get(root) ?? new Set<T>()).values() });
 
-    const neighbors = graph.get(node);
-    if (neighbors) {
-      for (const neighbor of neighbors) {
+    while (callStack.length > 0) {
+      const frame = callStack[callStack.length - 1];
+      const next = frame.iter.next();
+
+      if (!next.done) {
+        const neighbor = next.value;
         if (!index.has(neighbor)) {
-          tarjan(neighbor);
-          lowLink.set(node, Math.min(lowLink.get(node)!, lowLink.get(neighbor)!));
+          index.set(neighbor, currentIndex);
+          lowLink.set(neighbor, currentIndex);
+          currentIndex++;
+          tarjanStack.push(neighbor);
+          onStack.add(neighbor);
+          callStack.push({
+            node: neighbor,
+            iter: (graph.get(neighbor) ?? new Set<T>()).values(),
+          });
         } else if (onStack.has(neighbor)) {
-          lowLink.set(node, Math.min(lowLink.get(node)!, index.get(neighbor)!));
+          const cur = lowLink.get(frame.node)!;
+          const nIdx = index.get(neighbor)!;
+          if (nIdx < cur) lowLink.set(frame.node, nIdx);
         }
+        continue;
       }
-    }
 
-    // If node is a root node, pop the stack and create a component
-    if (lowLink.get(node) === index.get(node)) {
-      const component: T[] = [];
-      let w: T;
+      const node = frame.node;
+      if (lowLink.get(node) === index.get(node)) {
+        const component: T[] = [];
+        let w: T;
+        do {
+          w = tarjanStack.pop()!;
+          onStack.delete(w);
+          component.push(w);
+        } while (w !== node);
+        components.push(component);
+      }
 
-      do {
-        w = stack.pop()!;
-        onStack.delete(w);
-        component.push(w);
-      } while (w !== node);
-
-      components.push(component);
-    }
-  };
-
-  for (const node of graph.keys()) {
-    if (!index.has(node)) {
-      tarjan(node);
+      callStack.pop();
+      if (callStack.length > 0) {
+        const parent = callStack[callStack.length - 1].node;
+        const pLow = lowLink.get(parent)!;
+        const cLow = lowLink.get(node)!;
+        if (cLow < pLow) lowLink.set(parent, cLow);
+      }
     }
   }
 

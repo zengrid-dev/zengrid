@@ -60,6 +60,13 @@ export interface HeightProvider {
   subscribe?(callback: (row: number, height: number) => void): () => void;
 
   /**
+   * Resize the provider to a new row count (optional)
+   * @param rowCount - New total number of rows
+   * @param defaultHeight - Height used for newly added rows
+   */
+  setRowCount?(rowCount: number, defaultHeight?: number): void;
+
+  /**
    * Total number of rows
    */
   readonly length: number;

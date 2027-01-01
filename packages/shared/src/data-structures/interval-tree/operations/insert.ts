@@ -1,23 +1,27 @@
 /**
  * Insert Operations
- * Handles insertion of intervals into the tree
+ * Handles insertion of intervals into the tree with strict (interval, id) tie-breaking.
  */
 
 import type { Interval, IntervalData } from '../interval-tree.interface';
 import { IntervalNode, updateMax, updateHeight } from '../node';
 import { balance } from './balance';
 
-/**
- * Insert an interval into the tree
- *
- * @param node - Root of the subtree
- * @param interval - Interval to insert
- * @param comparator - Comparator function for intervals
- * @param allowDuplicates - Whether to allow duplicate intervals
- * @param balanced - Whether to balance the tree
- * @param onInsert - Callback called when a new node is inserted
- * @returns New root of the subtree
- */
+/** Strict total order over IntervalData so duplicates stay ordered across AVL rotations. */
+export function compareWithId<T>(
+  a: IntervalData<T>,
+  b: IntervalData<T>,
+  comparator: (a: Interval, b: Interval) => number
+): number {
+  const cmp = comparator(a, b);
+  if (cmp !== 0) return cmp;
+  const idA = a.id ?? 0;
+  const idB = b.id ?? 0;
+  if (idA === idB) return 0;
+  if (typeof idA === 'number' && typeof idB === 'number') return idA < idB ? -1 : 1;
+  return String(idA) < String(idB) ? -1 : 1;
+}
+
 export function insertNode<T>(
   node: IntervalNode<T> | null,
   interval: IntervalData<T>,
@@ -26,44 +30,28 @@ export function insertNode<T>(
   balanced: boolean,
   onInsert?: () => void
 ): IntervalNode<T> {
-  // Standard BST insert
   if (node === null) {
     onInsert?.();
     return new IntervalNode(interval);
   }
 
-  const cmp = comparator(interval, node.interval);
+  const baseCmp = comparator(interval, node.interval);
+  if (baseCmp === 0 && !allowDuplicates) {
+    return node;
+  }
+
+  const cmp = baseCmp !== 0 ? baseCmp : compareWithId(interval, node.interval, comparator);
 
   if (cmp < 0) {
     node.left = insertNode(node.left, interval, comparator, allowDuplicates, balanced, onInsert);
-  } else if (cmp > 0) {
-    node.right = insertNode(node.right, interval, comparator, allowDuplicates, balanced, onInsert);
   } else {
-    // cmp === 0: equal intervals
-    if (allowDuplicates) {
-      // Insert duplicates to the right
-      node.right = insertNode(
-        node.right,
-        interval,
-        comparator,
-        allowDuplicates,
-        balanced,
-        onInsert
-      );
-    } else {
-      // Duplicate not allowed
-      return node;
-    }
+    node.right = insertNode(node.right, interval, comparator, allowDuplicates, balanced, onInsert);
   }
 
-  // Update max for this node
   updateMax(node);
 
   if (balanced) {
-    // Update height
     updateHeight(node);
-
-    // Balance the tree
     return balance(node);
   }
 

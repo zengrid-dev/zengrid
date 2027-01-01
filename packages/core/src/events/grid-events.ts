@@ -86,7 +86,7 @@ export interface GridEvents {
   // cells open, commit, or cancel together.
   'edit:rowStart': {
     row: number;
-    /** View-column indices whose editors opened for this row. */
+    /** Source column indices whose editors opened for this row. */
     cols: number[];
   };
 

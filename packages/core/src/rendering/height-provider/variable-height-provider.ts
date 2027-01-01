@@ -20,6 +20,8 @@ import type { HeightProvider } from './height-provider.interface';
  */
 export class VariableHeightProvider implements HeightProvider {
   private heights: PrefixSumArray;
+  private rawHeights: number[];
+  private defaultHeight: number;
 
   /**
    * Create a variable height provider
@@ -30,7 +32,9 @@ export class VariableHeightProvider implements HeightProvider {
       throw new RangeError('All heights must be non-negative');
     }
 
-    this.heights = new PrefixSumArray({ values: heights });
+    this.rawHeights = heights.slice();
+    this.defaultHeight = 30;
+    this.heights = new PrefixSumArray({ values: this.rawHeights });
   }
 
   getHeight(index: number): number {
@@ -53,7 +57,25 @@ export class VariableHeightProvider implements HeightProvider {
     if (height < 0) {
       throw new RangeError('Height must be non-negative');
     }
+    this.rawHeights[index] = height;
     this.heights.update(index, height);
+  }
+
+  setRowCount(rowCount: number, defaultHeight?: number): void {
+    if (rowCount < 0) {
+      throw new RangeError('Row count must be non-negative');
+    }
+    if (rowCount === this.rawHeights.length) return;
+    if (rowCount < this.rawHeights.length) {
+      this.rawHeights.length = rowCount;
+    } else {
+      const fill = defaultHeight ?? this.defaultHeight;
+      if (fill < 0) throw new RangeError('Height must be non-negative');
+      while (this.rawHeights.length < rowCount) {
+        this.rawHeights.push(fill);
+      }
+    }
+    this.heights = new PrefixSumArray({ values: this.rawHeights });
   }
 
   get length(): number {

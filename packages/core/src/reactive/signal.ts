@@ -5,29 +5,25 @@ import {
   untracked,
 } from '@preact/signals-core';
 import type { WrappedSignal, WrappedComputed, SignalMetadata } from './types';
-import {
-  signalRegistry,
-  computedRegistry,
-  registerOwnership,
-  pushEvaluatingPhase,
-  popEvaluatingPhase,
-} from './tracking';
-import {
-  recordSignalWrite,
-  recordComputedRun,
-  nextTraceId,
-  setCurrentTraceId,
-  clearCurrentTraceId,
-} from './debug';
+import { defaultTrackingScope, type TrackingScope } from './tracking';
+import { defaultDebugScope, type DebugScope } from './debug';
 
 export { untracked };
+
+export interface SignalScope {
+  tracking?: TrackingScope;
+  debug?: DebugScope;
+}
 
 export function createSignal<T>(
   name: string,
   initial: T,
   owner = 'core',
-  phase = 0
+  phase = 0,
+  scope?: SignalScope
 ): WrappedSignal<T> {
+  const tracking = scope?.tracking ?? defaultTrackingScope;
+  const debug = scope?.debug ?? defaultDebugScope;
   const raw = preactSignal<T>(initial);
 
   const metadata: SignalMetadata = {
@@ -44,7 +40,7 @@ export function createSignal<T>(
     set value(v: T) {
       const old = raw.peek();
       raw.value = v;
-      recordSignalWrite(name, old, v);
+      debug.recordSignalWrite(name, old, v);
     },
     peek(): T {
       return raw.peek();
@@ -53,8 +49,8 @@ export function createSignal<T>(
     __signal: raw,
   };
 
-  signalRegistry.set(name, wrapped as WrappedSignal);
-  registerOwnership(owner, name);
+  tracking.signalRegistry.set(name, wrapped as WrappedSignal);
+  tracking.registerOwnership(owner, name);
 
   return wrapped;
 }
@@ -63,16 +59,20 @@ export function createComputed<T>(
   name: string,
   fn: () => T,
   owner = 'core',
-  phase = 0
+  phase = 0,
+  scope?: SignalScope
 ): WrappedComputed<T> {
+  const tracking = scope?.tracking ?? defaultTrackingScope;
+  const debug = scope?.debug ?? defaultDebugScope;
+
   const wrappedFn = () => {
-    pushEvaluatingPhase(phase, name);
+    tracking.pushEvaluatingPhase(phase, name);
     try {
       const result = fn();
-      recordComputedRun(name, result);
+      debug.recordComputedRun(name, result);
       return result;
     } finally {
-      popEvaluatingPhase();
+      tracking.popEvaluatingPhase();
     }
   };
 
@@ -93,18 +93,18 @@ export function createComputed<T>(
     __computed: raw,
   };
 
-  computedRegistry.set(name, wrapped as WrappedComputed);
-  registerOwnership(owner, name);
+  tracking.computedRegistry.set(name, wrapped as WrappedComputed);
+  tracking.registerOwnership(owner, name);
 
   return wrapped;
 }
 
-export function gridBatch(fn: () => void): void {
-  const id = nextTraceId();
-  setCurrentTraceId(id);
+export function gridBatch(fn: () => void, debug: DebugScope = defaultDebugScope): void {
+  const id = debug.nextTraceId();
+  debug.setCurrentTraceId(id);
   try {
     preactBatch(fn);
   } finally {
-    clearCurrentTraceId();
+    debug.clearCurrentTraceId();
   }
 }

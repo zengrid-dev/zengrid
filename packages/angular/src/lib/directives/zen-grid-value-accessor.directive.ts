@@ -1,4 +1,4 @@
-import { Directive, forwardRef, inject } from '@angular/core';
+import { DestroyRef, Directive, forwardRef, inject } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
 import { ZenGridComponent } from '../components/zen-grid.component';
 
@@ -15,20 +15,34 @@ import { ZenGridComponent } from '../components/zen-grid.component';
 })
 export class ZenGridValueAccessorDirective implements ControlValueAccessor {
   private readonly grid = inject(ZenGridComponent);
+  private readonly destroyRef = inject(DestroyRef);
   private onChange: (value: any[][]) => void = () => {};
   private onTouched: () => void = () => {};
+  private disabled = false;
 
   constructor() {
-    this.grid.dataChange.subscribe(() => {
+    const dataSub = this.grid.dataChange.subscribe(() => {
+      if (this.disabled) return;
       this.onChange(this.grid.data());
-      this.onTouched();
+    });
+
+    const editSub = this.grid.editCommit.subscribe(() => {
+      if (this.disabled) return;
+      this.onChange(this.grid.data());
+    });
+
+    this.destroyRef.onDestroy(() => {
+      dataSub.unsubscribe();
+      editSub.unsubscribe();
     });
   }
 
-  writeValue(value: any[][]): void {
-    if (value) {
-      this.grid.setData(value);
-    }
+  get isDisabled(): boolean {
+    return this.disabled;
+  }
+
+  writeValue(value: any[][] | null | undefined): void {
+    this.grid.setData(Array.isArray(value) ? value : []);
   }
 
   registerOnChange(fn: (value: any[][]) => void): void {
@@ -37,5 +51,16 @@ export class ZenGridValueAccessorDirective implements ControlValueAccessor {
 
   registerOnTouched(fn: () => void): void {
     this.onTouched = fn;
+  }
+
+  setDisabledState(isDisabled: boolean): void {
+    this.disabled = isDisabled;
+    if (isDisabled) {
+      this.grid.editingApi?.cancelEdit?.();
+    }
+  }
+
+  markTouched(): void {
+    this.onTouched();
   }
 }

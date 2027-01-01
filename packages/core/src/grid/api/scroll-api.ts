@@ -15,10 +15,12 @@ export interface ScrollApi {
 export function createScrollApi(ctx: SlimGridContext): ScrollApi {
   return {
     toCell(row: number, col: number): void {
-      const api = ctx.gridApi.getMethod('rendering', 'getCellPosition');
+      const getOffset =
+        ctx.gridApi.getMethod('rendering', 'getScrollOffsetForCell') ??
+        ctx.gridApi.getMethod('rendering', 'getCellPosition');
       const scrollContainer = ctx.store.get('dom.scrollContainer') as HTMLElement | null;
-      if (!api || !scrollContainer) return;
-      const position = api(row, col);
+      if (!getOffset || !scrollContainer) return;
+      const position = getOffset(row, col);
       scrollContainer.scrollTop = position.y;
       scrollContainer.scrollLeft = position.x;
     },
@@ -27,7 +29,9 @@ export function createScrollApi(ctx: SlimGridContext): ScrollApi {
       cells: Array<{ row: number; col: number }>,
       options?: { delayMs?: number; smooth?: boolean; onCellReached?: (cell: { row: number; col: number }, index: number) => void }
     ): { promise: Promise<void>; abort: () => void } {
-      const getPosition = ctx.gridApi.getMethod('rendering', 'getCellPosition');
+      const getPosition =
+        ctx.gridApi.getMethod('rendering', 'getScrollOffsetForCell') ??
+        ctx.gridApi.getMethod('rendering', 'getCellPosition');
       const scrollContainer = ctx.store.get('dom.scrollContainer') as HTMLElement | null;
       const { delayMs = 1000, smooth = true, onCellReached } = options ?? {};
 

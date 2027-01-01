@@ -1,3 +1,4 @@
+import { bindColumnInteractions } from './column-interactions';
 import type { GridPlugin, PluginDisposable, GridStore, GridApi } from '../../reactive/types';
 import type { GridOptions, GridState } from '../../types';
 import type { EventEmitter } from '../../events/event-emitter';
@@ -68,29 +69,7 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
                 store.exec('resize:attach', scrollContainer, containerWidth, containerHeight);
             }
 
-            // Column resize
-            if (options.enableColumnResize !== false && store.hasAction('column:initResize')) {
-              store.exec('column:initResize');
-            }
-
-            // Column drag
-            if (options.enableColumnDrag !== false && columnModel) {
-              store.exec('column:initDrag');
-            }
-
-            // Headers
-            if (columnModel) {
-              store.exec('header:initialize');
-              store.exec('header:render');
-
-              const headerApi = api.getMethod('header', 'getHeaderCellsContainer');
-              const hc: HTMLElement | null = headerApi ? headerApi() : null;
-              if (hc) {
-                if (options.enableColumnResize !== false && store.hasAction('column:attachResize'))
-                  store.exec('column:attachResize', hc);
-                if (options.enableColumnDrag !== false) store.exec('column:attachDrag', hc);
-              }
-            }
+            bindColumnInteractions(store, api, opts);
 
             // Selection
             if (store.hasAction('selection:attach') && scrollContainer) {
@@ -121,6 +100,7 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
             // Sort header click handler
             eventUnsubs.push(
               events.on('header:sort:click', (event: HeaderSortInteraction) => {
+                const columnModel = opts.getColumnModel();
                 let dataCol = event.columnIndex;
                 if (columnModel) {
                   const orderedColumns = columnModel.getVisibleColumnsInOrder();
@@ -211,6 +191,16 @@ export function createLifecyclePlugin(opts: LifecyclePluginOptions): GridPlugin 
         },
         'lifecycle'
       );
+
+      store.action('lifecycle:bindColumns', () => {
+        const model = api.getMethod('column', 'getModel')?.();
+        if (!rendered || !model || opts.getColumnModel()) return;
+        setColumnModel(model);
+        store.exec('dom:createHeaderContainer');
+        store.exec('rendering:clearCache');
+        store.exec('rendering:updateScroller');
+        bindColumnInteractions(store, api, opts);
+      }, 'lifecycle');
 
       // Delegate to the single shared viewport-sync implementation in the
       // rendering plugin so sort, pagination, and init stay in lockstep.

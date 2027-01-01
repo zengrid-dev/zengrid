@@ -3,46 +3,14 @@
  *
  * Provides a strongly-typed pub/sub system for events.
  * Supports both synchronous and asynchronous event handlers.
- *
- * @example
- * ```typescript
- * interface MyEvents {
- *   'user:login': { userId: string; timestamp: number };
- *   'user:logout': { userId: string };
- *   'data:update': { id: number; data: any };
- * }
- *
- * const emitter = new EventEmitter<MyEvents>();
- *
- * // Subscribe
- * emitter.on('user:login', (event) => {
- *   console.log(`User ${event.userId} logged in at ${event.timestamp}`);
- * });
- *
- * // Emit
- * emitter.emit('user:login', {
- *   userId: '123',
- *   timestamp: Date.now(),
- * });
- *
- * // Unsubscribe
- * emitter.off('user:login', handler);
- * ```
  */
+import type { IEventEmitter } from './event-emitter.interface';
 
-export interface IEventEmitter<TEvents extends Record<string, any>> {
-  on<K extends keyof TEvents>(event: K, handler: (data: TEvents[K]) => void): () => void;
-  once<K extends keyof TEvents>(event: K, handler: (data: TEvents[K]) => void): () => void;
-  off<K extends keyof TEvents>(event: K, handler: (data: TEvents[K]) => void): void;
-  emit<K extends keyof TEvents>(event: K, data: TEvents[K]): void;
-  removeAllListeners<K extends keyof TEvents>(event?: K): void;
-  listenerCount<K extends keyof TEvents>(event: K): number;
-  eventNames(): Array<keyof TEvents>;
-  setMaxListeners(n: number): void;
-  getMaxListeners(): number;
-}
+export type { IEventEmitter };
 
-export class EventEmitter<TEvents extends Record<string, any>> implements IEventEmitter<TEvents> {
+export class EventEmitter<TEvents extends Record<string, any> = Record<string, any>>
+  implements IEventEmitter<TEvents>
+{
   private listeners: Map<keyof TEvents, Set<Function>> = new Map();
   private onceListeners: Map<keyof TEvents, Set<Function>> = new Map();
   private maxListeners = 100;
@@ -137,18 +105,18 @@ export class EventEmitter<TEvents extends Record<string, any>> implements IEvent
       }
     }
 
-    // Call once listeners
+    // Call once listeners (clear before invoking for re-entrancy safety)
     const onceHandlers = this.onceListeners.get(event);
     if (onceHandlers) {
-      for (const handler of Array.from(onceHandlers)) {
+      const snapshot = Array.from(onceHandlers);
+      this.onceListeners.delete(event);
+      for (const handler of snapshot) {
         try {
           handler(data);
         } catch (error) {
           console.error(`EventEmitter: Error in once handler for "${String(event)}":`, error);
         }
       }
-      // Clear once listeners after calling
-      this.onceListeners.delete(event);
     }
   }
 
@@ -157,7 +125,7 @@ export class EventEmitter<TEvents extends Record<string, any>> implements IEvent
    * @param event - Optional event name
    */
   removeAllListeners<K extends keyof TEvents>(event?: K): void {
-    if (event) {
+    if (event !== undefined) {
       this.listeners.delete(event);
       this.onceListeners.delete(event);
     } else {

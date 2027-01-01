@@ -23,8 +23,14 @@ interface RangeIndexEntry {
   /** Original values */
   values: number[];
 
-  /** Sorted indices (for range queries) */
+  /** Validity mask: 1 = finite numeric value, 0 = null/undefined/NaN */
+  validMask: Uint8Array;
+
+  /** Sorted indices of valid rows (for range queries) */
   sortedIndices: number[];
+
+  /** True when update() modified values without rebuilding sortedIndices */
+  isSortedDirty: boolean;
 
   /** Last updated */
   lastUpdated: number;
@@ -75,11 +81,13 @@ export class RangeFilterOptimizer {
    * @param values - Array of numeric values (one per row)
    */
   indexColumn(col: number, values: number[]): void {
-    // Filter out null/undefined values and convert to numbers
-    const numericValues = values.map((v) => {
+    const validMask = new Uint8Array(values.length);
+    const numericValues = values.map((v, i) => {
       if (v == null) return 0;
       const num = Number(v);
-      return isNaN(num) ? 0 : num;
+      if (!Number.isFinite(num)) return 0;
+      validMask[i] = 1;
+      return num;
     });
 
     // Create segment trees
@@ -98,11 +106,7 @@ export class RangeFilterOptimizer {
       type: AggregationType.SUM,
     });
 
-    // Create sorted indices for binary search
-    const sortedIndices = numericValues
-      .map((value, index) => ({ value, index }))
-      .sort((a, b) => a.value - b.value)
-      .map((item) => item.index);
+    const sortedIndices = this.buildSortedIndices(numericValues, validMask);
 
     // Store index
     this.columnIndexes.set(col, {
@@ -110,7 +114,9 @@ export class RangeFilterOptimizer {
       maxTree,
       sumTree,
       values: numericValues,
+      validMask,
       sortedIndices,
+      isSortedDirty: false,
       lastUpdated: Date.now(),
     });
   }
@@ -126,6 +132,14 @@ export class RangeFilterOptimizer {
   queryRange(col: number, min: number, max: number): RangeQueryResult | null {
     const entry = this.columnIndexes.get(col);
     if (!entry) return null;
+
+    if (Number.isNaN(min) || Number.isNaN(max) || min > max) {
+      return { rows: [], stats: { min: 0, max: 0, sum: 0, avg: 0, count: 0 } };
+    }
+
+    if (entry.isSortedDirty) {
+      this.rebuildSortedIndices(col);
+    }
 
     const matchingRows: number[] = [];
 
@@ -212,18 +226,19 @@ export class RangeFilterOptimizer {
    */
   update(col: number, row: number, value: number): void {
     const entry = this.columnIndexes.get(col);
-    if (!entry) return;
+    if (!entry || row < 0 || row >= entry.values.length) return;
 
-    const numValue = Number(value);
-    if (isNaN(numValue)) return;
+    const numValue = value == null ? Number.NaN : Number(value);
+    const isValid = Number.isFinite(numValue);
+    const stored = isValid ? numValue : 0;
 
-    // Update segment trees
-    entry.minTree.update(row, numValue);
-    entry.maxTree.update(row, numValue);
-    entry.sumTree.update(row, numValue);
-    entry.values[row] = numValue;
-
-    // Mark as updated (note: sorted indices need full rebuild for perfect accuracy)
+    // Update segment trees and validity mask
+    entry.minTree.update(row, stored);
+    entry.maxTree.update(row, stored);
+    entry.sumTree.update(row, stored);
+    entry.values[row] = stored;
+    entry.validMask[row] = isValid ? 1 : 0;
+    entry.isSortedDirty = true;
     entry.lastUpdated = Date.now();
   }
 
@@ -236,10 +251,8 @@ export class RangeFilterOptimizer {
     const entry = this.columnIndexes.get(col);
     if (!entry) return;
 
-    entry.sortedIndices = entry.values
-      .map((value, index) => ({ value, index }))
-      .sort((a, b) => a.value - b.value)
-      .map((item) => item.index);
+    entry.sortedIndices = this.buildSortedIndices(entry.values, entry.validMask);
+    entry.isSortedDirty = false;
   }
 
   /**
@@ -294,6 +307,14 @@ export class RangeFilterOptimizer {
   }
 
   // ==================== Private Methods ====================
+
+  private buildSortedIndices(values: number[], validMask: Uint8Array): number[] {
+    const indices: number[] = [];
+    for (let i = 0; i < values.length; i++) {
+      if (validMask[i] === 1) indices.push(i);
+    }
+    return indices.sort((a, b) => values[a] - values[b]);
+  }
 
   /**
    * Binary search for leftmost position where value >= target

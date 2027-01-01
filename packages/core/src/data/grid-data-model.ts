@@ -123,13 +123,7 @@ export class GridDataModel implements DataSource {
     }
   }
 
-  setValue(row: number, col: number, value: any): void {
-    if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) {
-      throw new RangeError(`Cell (${row}, ${col}) out of bounds`);
-    }
-
-    const oldValue = this.getValue(row, col);
-
+  private writeRawCell(row: number, col: number, value: any): void {
     if (this.storage === 'sparse') {
       if (value === undefined || value === null) {
         this.sparseData!.delete(row, col);
@@ -142,6 +136,15 @@ export class GridDataModel implements DataSource {
         this.columnarData!.setValue(row, columnName, value);
       }
     }
+  }
+
+  setValue(row: number, col: number, value: any): void {
+    if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) {
+      throw new RangeError(`Cell (${row}, ${col}) out of bounds`);
+    }
+
+    const oldValue = this.getValue(row, col);
+    this.writeRawCell(row, col, value);
 
     // Emit change event
     if (this.emitter && oldValue !== value) {
@@ -212,18 +215,7 @@ export class GridDataModel implements DataSource {
           const newValue = rowData[col];
 
           if (oldValue !== newValue) {
-            if (this.storage === 'sparse') {
-              if (newValue === undefined || newValue === null) {
-                this.sparseData!.delete(row, col);
-              } else {
-                this.sparseData!.set(row, col, newValue);
-              }
-            } else {
-              const columnName = this.columnNames[col];
-              if (columnName) {
-                this.columnarData!.setValue(row, columnName, newValue);
-              }
-            }
+            this.writeRawCell(row, col, newValue);
 
             changes.push({
               cell: { row, col },
@@ -244,7 +236,7 @@ export class GridDataModel implements DataSource {
           const oldValue = this.getValue(row, col);
 
           if (oldValue !== value) {
-            this.setValue(row, col, value);
+            this.writeRawCell(row, col, value);
             changes.push({
               cell: { row, col },
               oldValue,

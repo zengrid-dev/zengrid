@@ -79,9 +79,12 @@ export class FilterIndexManager {
     getValue: (row: number) => any,
     type: ColumnType = 'float64'
   ): void {
-    // Check memory limit
+    // Check memory limit accounting for any existing entry on this column
+    const existing = this.columnIndexes.get(col);
+    const existingSizeMB = existing ? this.estimateColumnSize(existing.rowCount, existing.type) : 0;
     const estimatedSizeMB = this.estimateColumnSize(rowCount, type);
-    if (this.memoryUsage + estimatedSizeMB > this.maxMemoryMB) {
+    const nextMemoryUsage = this.memoryUsage - existingSizeMB + estimatedSizeMB;
+    if (nextMemoryUsage > this.maxMemoryMB) {
       console.warn(
         `FilterIndexManager: Memory limit would be exceeded. ` +
           `Current: ${this.memoryUsage.toFixed(2)}MB, ` +
@@ -112,7 +115,7 @@ export class FilterIndexManager {
       rowCount,
     });
 
-    this.memoryUsage += estimatedSizeMB;
+    this.memoryUsage = Math.max(0, nextMemoryUsage);
   }
 
   /**
@@ -239,7 +242,7 @@ export class FilterIndexManager {
    */
   updateRow(col: number, row: number, value: any): void {
     const entry = this.columnIndexes.get(col);
-    if (!entry) return;
+    if (!entry || row < 0 || row >= entry.rowCount) return;
 
     const columnName = `col_${col}`;
     entry.store.setValue(row, columnName, value);
@@ -275,7 +278,7 @@ export class FilterIndexManager {
     const entry = this.columnIndexes.get(col);
     if (entry) {
       const sizeMB = this.estimateColumnSize(entry.rowCount, entry.type);
-      this.memoryUsage -= sizeMB;
+      this.memoryUsage = Math.max(0, this.memoryUsage - sizeMB);
       this.columnIndexes.delete(col);
     }
   }

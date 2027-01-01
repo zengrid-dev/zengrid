@@ -171,21 +171,83 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+const ALLOWED_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const HAS_URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
 /**
- * Check if a value is a valid URL
+ * Strip ASCII control characters and whitespace when checking URL schemes,
+ * matching how browsers normalize schemes before dispatch.
+ */
+function normalizeUrlForSchemeCheck(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u0020\u007F]+/g, '');
+}
+
+/**
+ * Sanitize a URL against the allow-listed protocols (`http:`, `https:`,
+ * `mailto:`) and relative URLs. Returns `null` for disallowed schemes or
+ * invalid URLs.
+ */
+export function sanitizeUrl(value: string): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const schemeCandidate = normalizeUrlForSchemeCheck(trimmed);
+  if (HAS_URL_SCHEME_RE.test(schemeCandidate)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (!ALLOWED_URL_PROTOCOLS.has(parsed.protocol)) {
+        return null;
+      }
+      return trimmed;
+    } catch {
+      return null;
+    }
+  }
+
+  // Relative URL (path, query, fragment, or protocol-relative): resolve against
+  // a dummy origin to catch parser-normalized control-char schemes.
+  try {
+    const parsed = new URL(trimmed, 'https://zengrid.invalid');
+    if (!ALLOWED_URL_PROTOCOLS.has(parsed.protocol)) {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check if a value is a valid, allow-listed absolute URL (`http:`, `https:`,
+ * or `mailto:`).
  *
  * Used by LinkRenderer for validation.
  *
  * @param value - Value to check
- * @returns True if value is a valid URL
+ * @returns True if value is a valid allow-listed URL
  */
 export function isValidUrl(value: string): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
   try {
-    new URL(value);
-    return true;
+    const parsed = new URL(trimmed);
+    return ALLOWED_URL_PROTOCOLS.has(parsed.protocol);
   } catch {
     return false;
   }
+}
+
+/**
+ * Validate a hex color token for safe inline CSS usage.
+ */
+export function sanitizeHexColor(value: string | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return SAFE_HEX_COLOR_RE.test(trimmed) ? trimmed : null;
 }
 
 /**
@@ -200,9 +262,9 @@ export function isValidUrl(value: string): boolean {
 export function addUrlPrefix(url: string, prefix?: string): string {
   if (!url) return url;
 
-  // Already has protocol
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:')) {
-    return url;
+  const schemeCandidate = normalizeUrlForSchemeCheck(url);
+  if (HAS_URL_SCHEME_RE.test(schemeCandidate)) {
+    return sanitizeUrl(url) ?? '';
   }
 
   // Add prefix for relative URLs

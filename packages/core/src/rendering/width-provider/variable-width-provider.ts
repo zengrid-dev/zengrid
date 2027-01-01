@@ -20,6 +20,8 @@ import type { WidthProvider } from './width-provider.interface';
  */
 export class VariableWidthProvider implements WidthProvider {
   private widths: PrefixSumArray;
+  private rawWidths: number[];
+  private defaultWidth: number;
 
   /**
    * Create a variable width provider
@@ -30,7 +32,9 @@ export class VariableWidthProvider implements WidthProvider {
       throw new RangeError('All widths must be non-negative');
     }
 
-    this.widths = new PrefixSumArray({ values: widths });
+    this.rawWidths = widths.slice();
+    this.defaultWidth = 100;
+    this.widths = new PrefixSumArray({ values: this.rawWidths });
   }
 
   getWidth(index: number): number {
@@ -53,7 +57,25 @@ export class VariableWidthProvider implements WidthProvider {
     if (width < 0) {
       throw new RangeError('Width must be non-negative');
     }
+    this.rawWidths[index] = width;
     this.widths.update(index, width);
+  }
+
+  setColCount(colCount: number, defaultWidth?: number): void {
+    if (colCount < 0) {
+      throw new RangeError('Column count must be non-negative');
+    }
+    if (colCount === this.rawWidths.length) return;
+    if (colCount < this.rawWidths.length) {
+      this.rawWidths.length = colCount;
+    } else {
+      const fill = defaultWidth ?? this.defaultWidth;
+      if (fill < 0) throw new RangeError('Width must be non-negative');
+      while (this.rawWidths.length < colCount) {
+        this.rawWidths.push(fill);
+      }
+    }
+    this.widths = new PrefixSumArray({ values: this.rawWidths });
   }
 
   get length(): number {

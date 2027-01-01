@@ -100,7 +100,7 @@ export class FilterableHeaderRenderer extends SortableHeaderRenderer {
     const filterBtn = document.createElement('button');
     filterBtn.className = 'zg-filter-trigger';
     filterBtn.type = 'button';
-    filterBtn.innerHTML = filterIndicator.icon || FilterableHeaderRenderer.DEFAULT_FILTER_ICON;
+    filterBtn.textContent = filterIndicator.icon || FilterableHeaderRenderer.DEFAULT_FILTER_ICON;
     filterBtn.style.cssText = `
       display: inline-flex;
       align-items: center;

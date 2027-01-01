@@ -23,6 +23,9 @@ export type {
 export { GridStoreImpl as GridStoreClass } from './store';
 export { GridStoreImpl as GridStore } from './store';
 export { PipelineRegistry } from './pipeline';
+export { TrackingScope, createTrackingScope } from './tracking';
+export { EffectScheduler, createEffectScheduler } from './effect-scheduler';
+export { DebugScope, createDebugScope } from './debug';
 
 // Functions
 export { createSignal, createComputed, gridBatch, untracked } from './signal';

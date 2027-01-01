@@ -87,6 +87,9 @@ export class CellPositioner implements ICellPositioner {
   private colPin: ResolvedColumnPin | null = null;
 
   private lastRange: VisibleRange | null = null;
+  // Offset (scrollTop - virtualTop) translating virtual Y coordinates into
+  // compressed DOM scroll coordinates. Always 0 when total height <= maxScrollHeight.
+  private scrollYOffset = 0;
   // Row-style results memoized for the current render pass, keyed by row. Cleared
   // each pass since the provider may depend on mutable state; `null` marks a row
   // the provider styled with nothing (so it isn't re-queried within the pass).
@@ -110,6 +113,7 @@ export class CellPositioner implements ICellPositioner {
   // are skipped. Recomputed each pass (which rows qualify may depend on state).
   private fullWidthRows: Map<number, FullWidthRowResult> = new Map();
   private renderedCells: Map<string, string> = new Map(); // key -> renderer name
+  private activeElements: Map<string, HTMLElement> = new Map(); // key -> pooled element
   // The renderer instance actually applied to each pooled element. Keyed by the
   // element (not the cell key) so destroy() dispatches to the correct renderer
   // even for instance renderers, whose constructor.name is not in the registry.
@@ -190,6 +194,15 @@ export class CellPositioner implements ICellPositioner {
     return this.viewportSubscription;
   }
 
+  private computeScrollYOffset(scrollTop: number): number {
+    const safeScrollTop = Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0;
+    const virtualTop =
+      typeof this.scroller.scrollOffsetToVirtualOffset === 'function'
+        ? this.scroller.scrollOffsetToVirtualOffset(safeScrollTop)
+        : safeScrollTop;
+    return safeScrollTop - virtualTop;
+  }
+
   /**
    * Handle viewport change reactively
    */
@@ -199,8 +212,11 @@ export class CellPositioner implements ICellPositioner {
   }
 
   renderVisibleCells(scrollTop: number, scrollLeft: number): void {
+    const nextYOffset = this.computeScrollYOffset(scrollTop);
+    const yOffsetChanged = nextYOffset !== this.scrollYOffset;
+    this.scrollYOffset = nextYOffset;
     const range = this.scroller.calculateVisibleRange(scrollTop, scrollLeft);
-    this.renderCellsInRange(range);
+    this.renderCellsInRange(range, yOffsetChanged);
   }
 
   /**
@@ -264,7 +280,7 @@ export class CellPositioner implements ICellPositioner {
    * Phase 1: Render all cells with current/cached heights
    * Phase 2 (RAF): Measure auto-height cells, update heights, re-position if needed
    */
-  private renderCellsInRange(range: VisibleRange): void {
+  private renderCellsInRange(range: VisibleRange, forceReposition = false): void {
     this.computeSpans(range);
     this.computeColPin();
     this.computeFullWidth(range);
@@ -289,7 +305,7 @@ export class CellPositioner implements ICellPositioner {
         // Span columns re-render every pass: an anchor's height sums the covered
         // rows, which is window-relative, and a cell's anchor/normal role flips as
         // the top row scrolls. Other columns keep the newly-visible fast path.
-        if (this.spanInfo.has(col)) {
+        if (this.spanInfo.has(col) || forceReposition) {
           this.renderCell(row, col, key);
         } else if (!this.renderedCells.has(key)) {
           this.renderCell(row, col, key);
@@ -299,11 +315,18 @@ export class CellPositioner implements ICellPositioner {
 
     // Pinned columns: repositioned sticky each pass, re-rendered only for
     // newly-visible rows (see renderPinnedColumns).
-    this.renderPinnedColumns(range.startRow, range.endRow, activeKeys, false);
+    this.renderPinnedColumns(range.startRow, range.endRow, activeKeys, forceReposition);
 
     // Full-width rows: one spanning cell each, re-rendered only for newly-visible
     // rows (their width follows a resize via refresh's forceRender).
-    this.renderFullWidthRows(range.startRow, range.endRow, activeKeys, false);
+    this.renderFullWidthRows(range.startRow, range.endRow, activeKeys, forceReposition);
+
+    // Destroy renderers for cells no longer visible before releasing elements
+    for (const key of Array.from(this.activeElements.keys())) {
+      if (!activeKeys.has(key)) {
+        this.destroyCell(key);
+      }
+    }
 
     // Release cells no longer visible
     this.pool.releaseExcept(activeKeys);
@@ -370,6 +393,13 @@ export class CellPositioner implements ICellPositioner {
     this.renderPinnedColumns(startRow, endRow, activeKeys, true);
     this.renderFullWidthRows(startRow, endRow, activeKeys, true);
 
+    // Destroy renderers for cells dropped from the clamped range before releasing
+    for (const key of Array.from(this.activeElements.keys())) {
+      if (!activeKeys.has(key)) {
+        this.destroyCell(key);
+      }
+    }
+
     this.pool.releaseExcept(activeKeys);
     for (const key of this.renderedCells.keys()) {
       if (!activeKeys.has(key)) {
@@ -421,9 +451,25 @@ export class CellPositioner implements ICellPositioner {
       this.dprListener = null;
     }
 
+    // Destroy all active cell renderers before clearing the pool
+    for (const key of Array.from(this.activeElements.keys())) {
+      this.destroyCell(key);
+    }
+
     this.pool.clear();
     this.renderedCells.clear();
     this.lastRange = null;
+  }
+
+  private destroyCell(key: string): void {
+    const element = this.activeElements.get(key);
+    if (!element) return;
+    const prevRenderer = this.appliedRenderer.get(element);
+    if (prevRenderer) {
+      prevRenderer.destroy(element);
+      this.appliedRenderer.delete(element);
+    }
+    this.activeElements.delete(key);
   }
 
   private renderCell(
@@ -459,10 +505,11 @@ export class CellPositioner implements ICellPositioner {
     }
 
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const y = position.y + this.scrollYOffset;
     const left = Math.round(position.x * dpr) / dpr;
-    const top = Math.round(position.y * dpr) / dpr;
+    const top = Math.round(y * dpr) / dpr;
     const width = Math.round((position.x + position.width) * dpr) / dpr - left;
-    const height = Math.round((position.y + spannedHeight) * dpr) / dpr - top;
+    const height = Math.round((y + spannedHeight) * dpr) / dpr - top;
 
     // Position the cell using batched style updates (cssText) to prevent layout thrashing
     // This is critical for scroll performance - individual style.property assignments
@@ -580,6 +627,7 @@ export class CellPositioner implements ICellPositioner {
 
         this.renderedCells.set(key, rendererName);
         this.appliedRenderer.set(element, renderer);
+        this.activeElements.set(key, element);
 
         // Apply state classes
         element.classList.toggle('zg-cell-selected', params.isSelected);
@@ -613,11 +661,10 @@ export class CellPositioner implements ICellPositioner {
     const didRender = lastRendererName !== rendererName || !lastRendererName;
 
     if (didRender) {
-      // Renderer changed or first render - destroy the renderer actually applied
-      // to this element (tracked by instance, so instance renderers dispatch to
-      // the correct destroy) before rendering the new one.
+      // Renderer changed or first render for this key - destroy the renderer
+      // previously applied to this element before rendering again.
       const prevRenderer = this.appliedRenderer.get(element);
-      if (prevRenderer && prevRenderer !== renderer) {
+      if (prevRenderer) {
         prevRenderer.destroy(element);
       }
       renderer.render(element, params);
@@ -627,6 +674,7 @@ export class CellPositioner implements ICellPositioner {
     }
     this.renderedCells.set(key, rendererName);
     this.appliedRenderer.set(element, renderer);
+    this.activeElements.set(key, element);
 
     // Apply optional renderer class (before caching so it's included)
     if (renderer.getCellClass) {
@@ -908,7 +956,7 @@ export class CellPositioner implements ICellPositioner {
       const params: CellStyleParams = {
         row,
         col,
-        field: column.field,
+        field: column.field ?? '',
         value,
         data: rowData,
       };
@@ -1089,10 +1137,11 @@ export class CellPositioner implements ICellPositioner {
     const contentWidth = last.x + last.width;
 
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const y = first.y + this.scrollYOffset;
     const left = 0;
-    const top = Math.round(first.y * dpr) / dpr;
+    const top = Math.round(y * dpr) / dpr;
     const width = Math.round(contentWidth * dpr) / dpr - left;
-    const height = Math.round((first.y + first.height) * dpr) / dpr - top;
+    const height = Math.round((y + first.height) * dpr) / dpr - top;
 
     element.style.cssText = `position: absolute; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px;`;
     element.setAttribute('data-row', row.toString());
@@ -1139,6 +1188,7 @@ export class CellPositioner implements ICellPositioner {
     }
     renderer.render(element, params);
     this.appliedRenderer.set(element, renderer);
+    this.activeElements.set(key, element);
     this.renderedCells.set(key, 'full-width');
 
     if (result.classes && result.classes.length > 0) {

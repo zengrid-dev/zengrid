@@ -27,6 +27,16 @@ export function subscribeToColumnChanges(
     onChange: (event: ColumnEvent) => {
       handleColumnChange(event, callbacks);
     },
+    onBatchChange: (events) => {
+      // Structural changes replace the header DOM once, already carrying all final widths.
+      if (events.some((e) => e.type === 'visibility' || e.type === 'definition')) {
+        callbacks.onVisibilityChange();
+      } else if (events.some((e) => ['reorder', 'pin', 'unpin'].includes(e.type))) {
+        callbacks.onReorderChange();
+      } else {
+        for (const event of events) handleColumnChange(event, callbacks);
+      }
+    },
   };
 
   // Subscribe to all column changes globally
@@ -47,6 +57,7 @@ function handleColumnChange(event: ColumnEvent, callbacks: SubscriptionCallbacks
       callbacks.onWidthChange(columnId);
       break;
 
+    case 'definition':
     case 'visibility':
       // Visibility changed - re-render all headers
       callbacks.onVisibilityChange();

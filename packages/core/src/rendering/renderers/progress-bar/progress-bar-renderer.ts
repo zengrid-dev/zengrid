@@ -69,6 +69,8 @@ export interface ProgressBarRendererOptions {
  * ```
  */
 export class ProgressBarRenderer implements CellRenderer {
+  readonly cacheable = false;
+  private currentParams: WeakMap<HTMLElement, RenderParams> = new WeakMap();
   private options: Required<
     Omit<ProgressBarRendererOptions, 'color' | 'colorThresholds' | 'valueFormatter' | 'onClick'>
   > & {
@@ -150,8 +152,9 @@ export class ProgressBarRenderer implements CellRenderer {
     if (this.options.onClick) {
       const handler = (e: Event) => {
         e.stopPropagation();
-        const rawValue = this.parseValue(params.value);
-        this.options.onClick!(rawValue, params);
+        const currentParams = this.currentParams.get(element) ?? params;
+        const rawValue = this.parseValue(currentParams.value);
+        this.options.onClick!(rawValue, currentParams);
       };
       container.addEventListener('click', handler);
       this.eventHandlers.set(element, handler);
@@ -167,6 +170,7 @@ export class ProgressBarRenderer implements CellRenderer {
    * Optimized for performance during scrolling
    */
   update(element: HTMLElement, params: RenderParams): void {
+    this.currentParams.set(element, params);
     const container = element.querySelector(`.${this.options.className}-container`) as HTMLElement;
     if (!container) return;
 
@@ -224,6 +228,7 @@ export class ProgressBarRenderer implements CellRenderer {
       this.eventHandlers.delete(element);
     }
 
+    this.currentParams.delete(element);
     // Clear content
     element.innerHTML = '';
   }

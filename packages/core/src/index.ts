@@ -77,6 +77,17 @@ export type {
   RowStyleResult,
 } from './rendering/row-style/row-style';
 
+// Rendering - Cell styling (column-level helpers + enterprise provider hook)
+export type {
+  CellStyleParams,
+  CellClassValue,
+  CellStyleValue,
+  CellStyleProvider,
+  CellStyleContext,
+  CellStyleResult,
+} from './rendering/cell-style/cell-style';
+export { toCellClasses, toCellStyle } from './rendering/cell-style/cell-style';
+
 // Rendering - Column pinning (provider hook; enterprise supplies the implementation)
 export type {
   ColumnPinProvider,
@@ -224,23 +235,17 @@ export { Zengrid } from './grid/index';
 export type { GridEvents } from './events/grid-events';
 
 // Interactive Renderers
-export type {
-  CheckboxRendererOptions,
-  createCheckboxRenderer,
-} from './rendering/renderers/checkbox';
-export { CheckboxRenderer } from './rendering/renderers/checkbox';
+export type { CheckboxRendererOptions } from './rendering/renderers/checkbox';
+export { CheckboxRenderer, createCheckboxRenderer } from './rendering/renderers/checkbox';
 
-export type {
-  ProgressBarRendererOptions,
-  createProgressBarRenderer,
-} from './rendering/renderers/progress-bar';
-export { ProgressBarRenderer } from './rendering/renderers/progress-bar';
+export type { ProgressBarRendererOptions } from './rendering/renderers/progress-bar';
+export { ProgressBarRenderer, createProgressBarRenderer } from './rendering/renderers/progress-bar';
 
-export type { LinkRendererOptions, createLinkRenderer } from './rendering/renderers/link';
-export { LinkRenderer } from './rendering/renderers/link';
+export type { LinkRendererOptions } from './rendering/renderers/link';
+export { LinkRenderer, createLinkRenderer } from './rendering/renderers/link';
 
-export type { ButtonRendererOptions, createButtonRenderer } from './rendering/renderers/button';
-export { ButtonRenderer } from './rendering/renderers/button';
+export type { ButtonRendererOptions } from './rendering/renderers/button';
+export { ButtonRenderer, createButtonRenderer } from './rendering/renderers/button';
 
 export type { DateRendererOptions } from './rendering/renderers/datetime';
 export { DateRenderer, createDateRenderer } from './rendering/renderers/datetime';
@@ -248,19 +253,17 @@ export { DateRenderer, createDateRenderer } from './rendering/renderers/datetime
 export type {
   DateRangeRendererOptions,
   DateRange as RendererDateRange,
-  createDateRangeRenderer,
 } from './rendering/renderers/date-range';
-export { DateRangeRenderer } from './rendering/renderers/date-range';
+export { DateRangeRenderer, createDateRangeRenderer } from './rendering/renderers/date-range';
 
 export type {
   SelectRendererOptions,
   SelectOption,
-  createSelectRenderer,
 } from './rendering/renderers/select';
-export { SelectRenderer } from './rendering/renderers/select';
+export { SelectRenderer, createSelectRenderer } from './rendering/renderers/select';
 
-export type { ChipRendererOptions, Chip, createChipRenderer } from './rendering/renderers/chip';
-export { ChipRenderer } from './rendering/renderers/chip';
+export type { ChipRendererOptions, Chip } from './rendering/renderers/chip';
+export { ChipRenderer, createChipRenderer } from './rendering/renderers/chip';
 
 export type {
   DropdownRendererOptions,
@@ -322,14 +325,14 @@ export type {
   ValidationResult as EditorValidationResult,
 } from './editing/cell-editor.interface';
 
-export type { TextEditorOptions, createTextEditor } from './editing/text';
-export { TextEditor } from './editing/text';
+export type { TextEditorOptions } from './editing/text';
+export { TextEditor, createTextEditor } from './editing/text';
 
-export type { CheckboxEditorOptions, createCheckboxEditor } from './editing/checkbox';
-export { CheckboxEditor } from './editing/checkbox';
+export type { CheckboxEditorOptions } from './editing/checkbox';
+export { CheckboxEditor, createCheckboxEditor } from './editing/checkbox';
 
-export type { LargeTextEditorOptions, createLargeTextEditor } from './editing/large-text';
-export { LargeTextEditor } from './editing/large-text';
+export type { LargeTextEditorOptions } from './editing/large-text';
+export { LargeTextEditor, createLargeTextEditor } from './editing/large-text';
 
 // Full-row editing (editType: 'fullRow')
 export { RowEditorManager } from './editing/row-editor-manager';
@@ -364,9 +367,8 @@ export type {
 export type {
   DropdownEditorOptions,
   DropdownOption,
-  createDropdownEditor,
 } from './editing/dropdown';
-export { DropdownEditor } from './editing/dropdown';
+export { DropdownEditor, createDropdownEditor } from './editing/dropdown';
 
 export { EditorManager } from './editing/editor-manager';
 export type { EditorManagerOptions } from './editing/editor-manager';
@@ -413,6 +415,13 @@ export type { ARIAManagerOptions } from './a11y';
 export { FocusManager } from './a11y';
 export type { FocusManagerOptions } from './a11y';
 export { ClipboardManager } from './features/copy-paste/clipboard-manager';
+export { AutofillManager } from './features/autofill';
+export type {
+  AutofillApplyResult,
+  AutofillDirection,
+  AutofillGridApplyOptions,
+  AutofillPreview,
+} from './features/autofill';
 export { CSVExporter } from './features/export/csv-exporter';
 export type { ExportSource } from './features/export/export-source';
 
@@ -473,6 +482,11 @@ export type {
   AsyncFilterPluginOptions,
   FilterUIPluginOptions,
 } from './plugins';
+export type {
+  FilterPartContext,
+  FilterPopupCustomization,
+  FilterPopupPart,
+} from './plugins/filter-ui/filter-ui-types';
 export { createLifecyclePlugin } from './plugins';
 export type { LifecyclePluginOptions } from './plugins';
 
@@ -487,6 +501,33 @@ export type { ColumnApi } from './grid/api';
 export type { ScrollApi } from './grid/api';
 export type { StateApi } from './grid/api';
 export type { ExportApi } from './grid/api';
+export type { RowsApi } from './grid/api';
+export type { AutofillApi, GridAutofillApplyOptions } from './grid/api';
+
+// Engine-backed data accessor, events, signals, and mutation contract
+export { EngineDataAccessor, createEngineDataAccessor } from './data/data-accessor';
+export type { EngineDataAccessorOptions, GridRowInput } from './data/data-accessor';
+export { createGridEngineBridge, createGridMutationService } from './grid/index';
+export type {
+  GridEngineBridge,
+  GridEngineSignals,
+  CreateGridEngineBridgeOptions,
+  GridCellCoordinate,
+  GridCellMutation,
+  GridCoordinateResolver,
+  GridCoordinateSpace,
+  GridMutationMeta,
+  GridMutationOrigin,
+  GridMutationService,
+  CreateGridMutationServiceOptions,
+} from './grid/index';
+export type {
+  DataReplaceSource,
+  DataReplaceEvent,
+  EngineChangeEvent,
+  GridEngineEvents,
+  GridAllEvents,
+} from './events';
 
 // Theming System
 export type {
@@ -525,4 +566,4 @@ export {
 } from './theming';
 
 // Version
-export const VERSION = '0.1.0';
+export const VERSION = '1.6.0';

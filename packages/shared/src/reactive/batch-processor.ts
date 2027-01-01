@@ -90,9 +90,8 @@ export class BatchProcessor<T> {
       return; // Already scheduled
     }
 
-    // Support both browser and Node.js environments
-    const setTimeoutFn = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
-    this.timerId = setTimeoutFn(() => {
+    // Portable timer scheduling (browser, Node.js, Web Worker)
+    this.timerId = setTimeout(() => {
       this.flush();
     }, this.delay) as unknown as number;
   }

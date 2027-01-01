@@ -138,21 +138,30 @@ export class SortableHeaderRenderer extends TextHeaderRenderer {
     const sortIndicator = params.config.sortIndicator;
     const { sortDirection, sortPriority } = params;
 
+    const ascIcon = sortIndicator?.ascIcon || SortableHeaderRenderer.DEFAULT_ASC_ICON;
+    const descIcon = sortIndicator?.descIcon || SortableHeaderRenderer.DEFAULT_DESC_ICON;
+
+    sortEl.textContent = '';
     if (!sortDirection) {
       // Not sorted - show both arrows in muted state
-      sortEl.innerHTML = `
-        <span style="opacity: 0.3;">${sortIndicator?.ascIcon || SortableHeaderRenderer.DEFAULT_ASC_ICON}</span>
-        <span style="opacity: 0.3; margin-top: -2px;">${sortIndicator?.descIcon || SortableHeaderRenderer.DEFAULT_DESC_ICON}</span>
-      `;
+      const ascSpan = document.createElement('span');
+      ascSpan.style.opacity = '0.3';
+      ascSpan.textContent = ascIcon;
+      const descSpan = document.createElement('span');
+      descSpan.style.opacity = '0.3';
+      descSpan.style.marginTop = '-2px';
+      descSpan.textContent = descIcon;
+      sortEl.appendChild(ascSpan);
+      sortEl.appendChild(descSpan);
       sortEl.style.opacity = '0.5';
     } else if (sortDirection === 'asc') {
       // Ascending sort
-      sortEl.innerHTML = sortIndicator?.ascIcon || SortableHeaderRenderer.DEFAULT_ASC_ICON;
+      sortEl.textContent = ascIcon;
       sortEl.style.opacity = '1';
       sortEl.style.color = 'var(--zg-primary-color, #0066cc)';
     } else if (sortDirection === 'desc') {
       // Descending sort
-      sortEl.innerHTML = sortIndicator?.descIcon || SortableHeaderRenderer.DEFAULT_DESC_ICON;
+      sortEl.textContent = descIcon;
       sortEl.style.opacity = '1';
       sortEl.style.color = 'var(--zg-primary-color, #0066cc)';
     }

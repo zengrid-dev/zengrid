@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.lib.json",
+  "compilerOptions": {
+    "outDir": "../../dist/out-tsc/angular-spec",
+    "moduleResolution": "bundler",
+    "types": ["jest", "node"],
+    "allowJs": true,
+    "paths": {
+      "@angular/core": ["../../node_modules/@angular/core"],
+      "@angular/core/testing": ["../../node_modules/@angular/core/types/testing.d.ts"],
+      "@angular/common": ["../../node_modules/@angular/common"],
+      "@angular/forms": ["../../node_modules/@angular/forms"],
+      "@angular/platform-browser": ["../../node_modules/@angular/platform-browser"],
+      "@angular/platform-browser/testing": ["../../node_modules/@angular/platform-browser/types/testing.d.ts"],
+      "@zengrid/core": ["../core/src/index.ts"],
+      "@zengrid/shared": ["../shared/src/index.ts"],
+      "@zengrid/engine": ["../engine/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.spec.ts", "src/**/*.ts"],
+  "exclude": []
+}

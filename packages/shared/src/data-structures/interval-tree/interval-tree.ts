@@ -30,23 +30,8 @@ import {
 } from './operations/utilities';
 
 /**
- * Interval Tree - Augmented BST for interval queries
- *
- * Implementation:
- * - Each node stores an interval and the max endpoint in its subtree
- * - Balanced using AVL tree rotations for guaranteed O(log n) operations
- * - Intervals are ordered by start time
- *
- * @example
- * ```typescript
- * const tree = new IntervalTree<string>();
- * tree.insert({ start: 10, end: 20 }, 'A');
- * tree.insert({ start: 15, end: 25 }, 'B');
- * tree.insert({ start: 30, end: 40 }, 'C');
- *
- * tree.search({ start: 18, end: 22 }); // Returns A and B
- * tree.searchPoint(35); // Returns C
- * ```
+ * Interval Tree - Augmented BST for interval queries.
+ * Each node stores an interval and the max endpoint in its subtree, ordered by start time.
  */
 export class IntervalTree<T> implements IIntervalTree<T> {
   private root: IntervalNode<T> | null = null;
@@ -201,6 +186,6 @@ export class IntervalTree<T> implements IIntervalTree<T> {
   }
 
   validate(): boolean {
-    return validateHelper(this.root, this.comparator);
+    return validateHelper(this.root, this.comparator, this.balanced);
   }
 }

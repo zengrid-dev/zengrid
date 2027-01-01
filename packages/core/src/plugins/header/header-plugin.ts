@@ -228,16 +228,10 @@ export function createHeaderPlugin(opts: HeaderPluginOptions): GridPlugin {
           const config = getConfig();
           if (!config) return;
 
-          // Clear existing headers
-          destroyHeaders(headerCells, headerCellsContainer);
+          const previous = headerCellsContainer;
+          destroyHeaders(headerCells, previous);
 
-          // Create header cells container (+ grouped-header strip when configured).
-          // Rebuilt each render so the leaf/group offsets stay correct.
-          const containers = createHeaderCellsContainer(
-            config.container,
-            headerHeight,
-            groupsHeight
-          );
+          const containers = createHeaderCellsContainer(config.container, headerHeight, groupsHeight);
           headerCellsContainer = containers.cells;
           headerGroupsContainer = containers.groups;
 
@@ -251,7 +245,9 @@ export function createHeaderPlugin(opts: HeaderPluginOptions): GridPlugin {
             headerHeight
           );
 
-          // Grouped-header banners above the leaf headers.
+          if (previous && store.hasAction('column:rebindHeader')) {
+            store.exec('column:rebindHeader', previous, headerCellsContainer);
+          }
           paintGroups(lastScrollLeft);
 
           // A fresh render re-creates the cell elements, so re-apply freezing.

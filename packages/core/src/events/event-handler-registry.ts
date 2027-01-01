@@ -68,6 +68,13 @@ export class EventHandlerRegistry {
   }
 
   /**
+   * Get all registered element IDs
+   */
+  getAllIds(): string[] {
+    return Array.from(this.handlers.keys());
+  }
+
+  /**
    * Get registry size (for monitoring)
    */
   size(): number {

@@ -5,7 +5,7 @@ import type {
   PluginDisposable,
   GridPluginSetupContext,
 } from '../reactive/types';
-import { recordPluginTiming } from '../reactive/debug';
+import { recordPluginTiming, getPluginTimings as getDefaultPluginTimings } from '../reactive/debug';
 import type { GridOptions } from '../types';
 
 interface PluginEntry {
@@ -51,7 +51,14 @@ export class PluginHost {
     const start = performance.now();
     const disposable = plugin.setup(this.store, this.api, this.setupContext);
     const duration = performance.now() - start;
-    recordPluginTiming(plugin.name, duration);
+    const storeDebug = (
+      this.store as { debug?: { recordPluginTiming(name: string, duration: number): void } }
+    ).debug;
+    if (storeDebug) {
+      storeDebug.recordPluginTiming(plugin.name, duration);
+    } else {
+      recordPluginTiming(plugin.name, duration);
+    }
 
     if (disposable) {
       entry.disposable = disposable;
@@ -95,5 +102,12 @@ export class PluginHost {
     return Array.from(this.plugins.values())
       .map((e) => ({ name: e.plugin.name, phase: e.plugin.phase }))
       .sort((a, b) => a.phase - b.phase);
+  }
+
+  getPluginTimings(): Map<string, number> {
+    const storeDebug = (
+      this.store as { debug?: { getPluginTimings(): Map<string, number> } }
+    ).debug;
+    return storeDebug ? storeDebug.getPluginTimings() : getDefaultPluginTimings();
   }
 }

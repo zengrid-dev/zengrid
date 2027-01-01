@@ -1,6 +1,7 @@
 import type { DropdownOption } from './dropdown-types';
 import { deepEqual, SimpleLRUCache } from '../renderer-utils';
 import { OverlayManager } from '../../../overlay/overlay-manager';
+import { dropdownOptionValues } from './dropdown-dom';
 
 /**
  * Tracks the live menu element for each dropdown container. Menus stay body-portaled
@@ -27,7 +28,7 @@ export class DropdownState {
     if (value === null || value === undefined) {
       return [];
     }
-    return Array.isArray(value) ? value : [value];
+    return Array.isArray(value) ? [...value] : [value];
   }
 
   /**
@@ -105,20 +106,19 @@ export class DropdownState {
     if (!optionsList) return;
 
     optionsList.querySelectorAll('.zg-dropdown-option').forEach((optionEl) => {
-      const valueStr = (optionEl as HTMLElement).dataset['value'];
-      if (valueStr) {
-        const value = JSON.parse(valueStr);
-        const isSelected = selectedValues.some((v) => deepEqual(v, value));
+      const el = optionEl as HTMLElement;
+      if (!dropdownOptionValues.has(el)) return;
+      const value = dropdownOptionValues.get(el);
+      const isSelected = selectedValues.some((v) => deepEqual(v, value));
 
-        if (isSelected) {
-          optionEl.classList.add('selected');
-          optionEl.setAttribute('aria-selected', 'true');
-          (optionEl as HTMLElement).style.backgroundColor = '#e3f2fd';
-        } else {
-          optionEl.classList.remove('selected');
-          optionEl.setAttribute('aria-selected', 'false');
-          (optionEl as HTMLElement).style.backgroundColor = '#fff';
-        }
+      if (isSelected) {
+        el.classList.add('selected');
+        el.setAttribute('aria-selected', 'true');
+        el.style.backgroundColor = '#e3f2fd';
+      } else {
+        el.classList.remove('selected');
+        el.setAttribute('aria-selected', 'false');
+        el.style.backgroundColor = '#fff';
       }
     });
   }
@@ -132,12 +132,11 @@ export class DropdownState {
 
     const optionElements = optionsList.querySelectorAll('.zg-dropdown-option');
     optionElements.forEach((optionEl) => {
-      const valueStr = (optionEl as HTMLElement).dataset['value'];
-      if (valueStr) {
-        const value = JSON.parse(valueStr);
-        const isVisible = filteredOptions.some((opt) => deepEqual(opt.value, value));
-        (optionEl as HTMLElement).style.display = isVisible ? '' : 'none';
-      }
+      const el = optionEl as HTMLElement;
+      if (!dropdownOptionValues.has(el)) return;
+      const value = dropdownOptionValues.get(el);
+      const isVisible = filteredOptions.some((opt) => deepEqual(opt.value, value));
+      el.style.display = isVisible ? '' : 'none';
     });
 
     this.updateGroupHeadersVisibility(optionsList);

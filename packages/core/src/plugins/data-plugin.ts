@@ -1,10 +1,10 @@
 import { resolveOperationMode } from '@zengrid/shared';
 import type { EventEmitter } from '../events/event-emitter';
 import type { GridEvents } from '../events/grid-events';
-import { ArrayAccessor } from '../data/data-accessor/array-accessor';
 import { buildQueryState, buildRangeQueryPaginationState } from '../features/query/query-state';
 import type { DataAccessor } from '../data/data-accessor/data-accessor.interface';
 import { DataManager } from '../data/data-manager';
+import type { GridEngineBridge } from '../grid/engine-bridge.types';
 import type {
   DataLoadRequest,
   DataRequestState,
@@ -22,6 +22,7 @@ export interface DataPluginOptions {
   container: HTMLElement;
   events: EventEmitter<GridEvents>;
   setDataAccessor: (dataAccessor: DataAccessor | null) => void;
+  engineBridge?: GridEngineBridge;
 }
 
 type LoadReason = 'initial' | 'scroll' | 'pagination' | 'sort' | 'filter' | 'refresh' | 'retry';
@@ -65,7 +66,7 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
     phase: 35,
     dependencies: ['core', 'dom', 'rendering'],
     setup(store, api, context): PluginDisposable {
-      const { options, state, container, events, setDataAccessor } = opts;
+      const { options, container, events, setDataAccessor, engineBridge } = opts;
       const mode = resolveOperationMode(
         {
           mode: options.dataMode,
@@ -93,12 +94,44 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
 
       let knownTotalRows = options.rowCount;
       let dataManager = createManager();
-      let activeLoad: Promise<void> | null = null;
+      let managerGeneration = 0;
+      let disposed = false;
       let lastFailedRange: RequestedRange | null = null;
-      let queuedVisibleRange: { startRow: number; endRow: number } | null = null;
       let lastPaginationSignature = '';
       let overlay: HTMLElement | null = null;
       const eventUnsubs: Array<() => void> = [];
+
+      function createSparseManagerAccessor(manager: DataManager): DataAccessor<unknown> {
+        const colCount = options.colCount || options.columns?.length || 0;
+        return {
+          get rowCount() {
+            return manager.getTotalRows();
+          },
+          get colCount() {
+            return colCount;
+          },
+          getValue(row: number, col: number | string) {
+            const colIndex = typeof col === 'number' ? col : Number(col);
+            return Number.isInteger(colIndex) && colIndex >= 0
+              ? manager.getValue(row, colIndex)
+              : undefined;
+          },
+          getRow(row: number) {
+            const rowArr = manager.getRow(row);
+            const entries: Array<[number, unknown]> = [];
+            for (let c = 0; c < rowArr.length; c += 1) {
+              entries.push([c, rowArr[c]]);
+            }
+            return entries;
+          },
+          getColumn() {
+            return [];
+          },
+          getColumnIds() {
+            return Array.from({ length: colCount }, (_, i) => i);
+          },
+        };
+      }
 
       function createManager(): DataManager {
         return new DataManager({
@@ -253,24 +286,58 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
         host.appendChild(overlay);
       }
 
-      function syncManagerData(): void {
-        const data = dataManager.getData();
+      function syncManagerData(loadedRange?: { startRow: number; endRow: number }): void {
         const totalRows = dataManager.getTotalRows();
-        const previousTotalRows = knownTotalRows;
-        const { top, left } = state.scrollPosition;
 
         knownTotalRows = totalRows;
         context.updateOptions({ rowCount: totalRows });
-        state.data = data;
-        setDataAccessor(new ArrayAccessor(data));
 
-        store.exec('core:setData', data);
+        if (engineBridge) {
+          const rows = loadedRange ? dataManager.getRange(loadedRange.startRow, loadedRange.endRow) : [];
+          engineBridge.accessor.setSourceRows(null, rows.find(row => row !== undefined));
+          engineBridge.syncRowCount(totalRows);
+          if (loadedRange && rows.length) {
+            for (let i = 0; i < rows.length; i += 1) {
+              const raw = rows[i];
+              if (raw === undefined) continue;
+              engineBridge.accessor.storeRemoteRow(loadedRange.startRow + i, raw);
+            }
+            engineBridge.mutations.invalidateCoords();
+          }
+          setDataAccessor(engineBridge.accessor);
+        } else {
+          setDataAccessor(createSparseManagerAccessor(dataManager));
+        }
+
+        if (!delegatesQueryState() && loadedRange && loadedRange.endRow > loadedRange.startRow) {
+          const loadedRows = dataManager.getRange(loadedRange.startRow, loadedRange.endRow);
+          const loadedIndices: number[] = [];
+          for (let i = 0; i < loadedRows.length; i += 1) {
+            if (loadedRows[i] !== undefined) {
+              loadedIndices.push(loadedRange.startRow + i);
+            }
+          }
+          store.set('rows.count', totalRows);
+          store.set('rows.indices', loadedIndices);
+          const effectiveAccessor = engineBridge
+            ? engineBridge.accessor
+            : createSparseManagerAccessor(dataManager);
+          if (api.getMethod('sort', 'getMode')) {
+            store.exec('sort:init', totalRows, effectiveAccessor);
+          }
+          if (api.getMethod('filter', 'getMode')) {
+            store.exec(
+              'filter:init',
+              options.colCount || options.columns?.length || 0,
+              effectiveAccessor
+            );
+          }
+        }
+
+        // Single render pass per replacement (avoid dense core:setData & double render)
         store.exec('rendering:setRowCount', totalRows);
         store.exec('rendering:updateCanvasSize');
         store.exec('rendering:clearCache');
-        if (totalRows !== previousTotalRows) {
-          store.exec('rendering:renderCells', top, left);
-        }
         store.exec('rendering:refresh');
 
         if (api.getMethod('pagination', 'update')) {
@@ -279,10 +346,13 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
       }
 
       function replaceManager(): void {
+        managerGeneration += 1;
         dataManager.destroy();
         dataManager = createManager();
-        activeLoad = null;
-        queuedVisibleRange = null;
+        if (engineBridge) {
+          engineBridge.engine.dataPlane.clear();
+          engineBridge.mutations.invalidateCoords();
+        }
         clearOverlay();
         syncManagerData();
       }
@@ -337,26 +407,13 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
       }
 
       function getMissingRange(range: RequestedRange): RequestedRange | null {
-        const rows = dataManager.getData();
-        let missingStart = -1;
-        let missingEnd = -1;
-
-        for (let row = range.startRow; row < range.endRow; row += 1) {
-          if (!Array.isArray(rows[row])) {
-            if (missingStart === -1) {
-              missingStart = row;
-            }
-            missingEnd = row + 1;
-          }
-        }
-
-        if (missingStart === -1 || missingEnd === -1) {
+        const missing = dataManager.getMissingRange(range.startRow, range.endRow);
+        if (!missing) {
           return null;
         }
-
         return {
-          startRow: missingStart,
-          endRow: missingEnd,
+          startRow: missing.startRow,
+          endRow: missing.endRow,
           reason: range.reason,
         };
       }
@@ -388,7 +445,7 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
           const isEmpty = totalRows === 0;
           setStatus({
             status: isEmpty ? 'empty' : 'success',
-            isLoading: false,
+            isLoading: dataManager.isDataLoading(),
             error: null,
             totalRows,
             canRetry: false,
@@ -402,8 +459,9 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
           return;
         }
 
+        const myManager = dataManager;
+        const myGeneration = managerGeneration;
         const request = buildRequest(missingRange);
-        let loadedSuccessfully = false;
 
         clearOverlay();
         lastFailedRange = null;
@@ -412,81 +470,68 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
           isLoading: true,
           error: null,
           lastRequest: request,
-          totalRows: dataManager.getTotalRows(),
+          totalRows: myManager.getTotalRows(),
           canRetry: false,
         });
 
-        let currentLoad: Promise<void> | null = null;
-        currentLoad = (async () => {
-          try {
-            await dataManager.loadRange(missingRange.startRow, missingRange.endRow, request.query);
+        try {
+          await myManager.loadRange(missingRange.startRow, missingRange.endRow, request.query);
 
-            syncManagerData();
-            loadedSuccessfully = true;
-
-            const totalRows = dataManager.getTotalRows();
-            const isEmpty = totalRows === 0;
-            setStatus({
-              status: isEmpty ? 'empty' : 'success',
-              isLoading: false,
-              error: null,
-              lastLoadedRange: {
-                startRow: missingRange.startRow,
-                endRow: missingRange.endRow,
-              },
-              totalRows,
-              canRetry: false,
-            });
-
-            if (isEmpty) {
-              showEmptyState('No rows to display.');
-            } else {
-              clearOverlay();
-            }
-          } catch (error) {
-            if (isAbortError(error)) {
-              return;
-            }
-
-            const requestError = error instanceof Error ? error : new Error('Failed to load data');
-            lastFailedRange = missingRange;
-            setStatus({
-              status: 'error',
-              isLoading: false,
-              error: requestError,
-              lastLoadedRange: null,
-              totalRows: dataManager.getTotalRows(),
-              canRetry: true,
-            });
-            showErrorState(requestError.message);
-          } finally {
-            if (activeLoad === currentLoad) {
-              activeLoad = null;
-            }
-
-            if (loadedSuccessfully && queuedVisibleRange && dataManager.getTotalRows() > 0) {
-              const nextVisibleRange = queuedVisibleRange;
-              queuedVisibleRange = null;
-              void ensureVisibleRange('scroll', nextVisibleRange);
-            }
+          // Discard stale responses after replaceManager() or teardown
+          if (disposed || myManager !== dataManager || myGeneration !== managerGeneration) {
+            return;
           }
-        })();
 
-        activeLoad = currentLoad;
-        await currentLoad;
+          syncManagerData({ startRow: missingRange.startRow, endRow: missingRange.endRow });
+
+          const totalRows = myManager.getTotalRows();
+          const isEmpty = totalRows === 0;
+          const stillLoading = myManager.isDataLoading();
+          setStatus({
+            status: stillLoading ? 'loading' : isEmpty ? 'empty' : 'success',
+            isLoading: stillLoading,
+            error: null,
+            lastLoadedRange: {
+              startRow: missingRange.startRow,
+              endRow: missingRange.endRow,
+            },
+            totalRows,
+            canRetry: false,
+          });
+
+          if (isEmpty && !stillLoading) {
+            showEmptyState('No rows to display.');
+          } else {
+            clearOverlay();
+          }
+        } catch (error) {
+          if (
+            isAbortError(error) ||
+            disposed ||
+            myManager !== dataManager ||
+            myGeneration !== managerGeneration
+          ) {
+            return;
+          }
+
+          const requestError = error instanceof Error ? error : new Error('Failed to load data');
+          lastFailedRange = missingRange;
+          setStatus({
+            status: 'error',
+            isLoading: myManager.isDataLoading(),
+            error: requestError,
+            lastLoadedRange: null,
+            totalRows: myManager.getTotalRows(),
+            canRetry: true,
+          });
+          showErrorState(requestError.message);
+        }
       }
 
       async function ensureVisibleRange(
         reason: LoadReason,
         visibleRange?: { startRow: number; endRow: number } | null
       ): Promise<void> {
-        if (activeLoad && reason === 'scroll') {
-          if (visibleRange) {
-            queuedVisibleRange = visibleRange;
-          }
-          return;
-        }
-
         await loadRange(getRequestedRange(reason, visibleRange));
       }
 
@@ -569,6 +614,8 @@ export function createDataPlugin(opts: DataPluginOptions): GridPlugin {
       return {
         teardown: [
           () => {
+            disposed = true;
+            managerGeneration += 1;
             for (const unsub of eventUnsubs) {
               unsub();
             }

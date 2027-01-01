@@ -25,10 +25,12 @@ export class CellPool implements ICellPool {
   private active: Map<string, HTMLElement> = new Map();
   private pool: HTMLElement[] = [];
   private maxSize: number;
+  private onRelease?: (element: HTMLElement, key: string) => void;
 
   constructor(options: CellPoolOptions) {
     this.container = options.container;
     this.maxSize = options.maxSize ?? 500;
+    this.onRelease = options.onRelease;
 
     // Pre-create initial pool
     const initialSize = options.initialSize ?? 100;
@@ -62,6 +64,9 @@ export class CellPool implements ICellPool {
 
     // Remove from active
     this.active.delete(key);
+
+    // Notify consumer before resetting element
+    this.onRelease?.(element, key);
 
     // Clean up element
     this.resetElement(element);
@@ -98,8 +103,9 @@ export class CellPool implements ICellPool {
   }
 
   clear(): void {
-    // Remove all active elements from DOM
-    for (const element of this.active.values()) {
+    // Notify consumer and remove all active elements from DOM
+    for (const [key, element] of this.active.entries()) {
+      this.onRelease?.(element, key);
       element.remove();
     }
     this.active.clear();

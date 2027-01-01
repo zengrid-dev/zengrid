@@ -87,23 +87,24 @@ export class SortManager {
    * @param additive - Add to existing sorts (for multi-column)
    */
   toggleSort(column: number, additive: boolean = false): void {
-    const previousState = [...this.sortState];
+    const previousState = this.sortState.map((s) => ({ ...s }));
+    let nextState = previousState.map((s) => ({ ...s }));
 
     if (!this.enableMultiSort || !additive) {
       // Single column sort - clear others
-      const existing = this.sortState.find((s) => s.column === column);
+      const existing = nextState.find((s) => s.column === column);
 
       if (existing) {
         // Cycle: asc -> desc -> null
         if (existing.direction === 'asc') {
-          existing.direction = 'desc';
+          nextState = [{ ...existing, direction: 'desc' }];
         } else if (existing.direction === 'desc') {
           // Remove sort
-          this.sortState = [];
+          nextState = [];
         }
       } else {
         // New sort
-        this.sortState = [
+        nextState = [
           {
             column,
             direction: 'asc',
@@ -112,31 +113,35 @@ export class SortManager {
       }
     } else {
       // Multi-column sort
-      const existingIndex = this.sortState.findIndex((s) => s.column === column);
+      const existingIndex = nextState.findIndex((s) => s.column === column);
 
       if (existingIndex >= 0) {
-        const existing = this.sortState[existingIndex];
+        const existing = nextState[existingIndex];
 
         // Cycle: asc -> desc -> remove
         if (existing.direction === 'asc') {
-          existing.direction = 'desc';
+          nextState[existingIndex] = { ...existing, direction: 'desc' };
         } else {
-          this.sortState.splice(existingIndex, 1);
+          nextState.splice(existingIndex, 1);
         }
       } else {
         // Add new sort
-        this.sortState.push({
+        nextState.push({
           column,
           direction: 'asc',
-          sortIndex: this.sortState.length,
+          sortIndex: nextState.length,
         });
       }
     }
 
-    this.sortState = normalizeSortState(this.sortState);
+    const normalizedNext = normalizeSortState(nextState);
 
-    // Execute sort
-    this.executeSort();
+    // Execute sort; abort state update and sort:change if cancelled
+    if (!this.executeSort(normalizedNext)) {
+      return;
+    }
+
+    this.sortState = normalizedNext;
 
     // Emit event
     if (this.events) {
@@ -152,10 +157,14 @@ export class SortManager {
    * @param sortState - Array of sort states
    */
   setSortState(sortState: SortState[]): void {
-    const previousState = [...this.sortState];
-    this.sortState = normalizeSortState(sortState);
+    const previousState = this.sortState.map((s) => ({ ...s }));
+    const normalizedNext = normalizeSortState(sortState);
 
-    this.executeSort();
+    if (!this.executeSort(normalizedNext)) {
+      return;
+    }
+
+    this.sortState = normalizedNext;
 
     if (this.events) {
       this.events.emit('sort:change', {
@@ -169,7 +178,7 @@ export class SortManager {
    * Clear all sorting
    */
   clearSort(): void {
-    const previousState = [...this.sortState];
+    const previousState = this.sortState.map((s) => ({ ...s }));
     this.sortState = [];
     this.indexMap = null;
 
@@ -215,29 +224,30 @@ export class SortManager {
 
   /**
    * Execute the sort
+   * @returns true if sort completed, false if cancelled
    */
-  private executeSort(): void {
-    if (this.sortState.length === 0) {
+  private executeSort(targetSortState: SortState[] = this.sortState): boolean {
+    if (targetSortState.length === 0) {
       // No sorting - use identity map
       this.indexMap = null;
-      return;
+      return true;
     }
 
     // Emit before-sort event
     if (this.events) {
       let cancelled = false;
       this.events.emit('sort:beforeSort', {
-        sortState: this.sortState,
+        sortState: targetSortState,
         cancel: () => {
           cancelled = true;
         },
       });
 
-      if (cancelled) return;
+      if (cancelled) return false;
     }
 
-    if (this.sortState.length === 1) {
-      const primarySort = this.sortState[0];
+    if (targetSortState.length === 1) {
+      const primarySort = targetSortState[0];
       const sorter = new SingleColumnSorter();
 
       const accessor = {
@@ -265,16 +275,18 @@ export class SortManager {
         caseSensitive: true,
       });
     } else {
-      this.indexMap = this.sortMultipleColumns(this.sortState);
+      this.indexMap = this.sortMultipleColumns(targetSortState);
     }
 
     // Emit after-sort event
     if (this.events) {
       this.events.emit('sort:afterSort', {
-        sortState: this.sortState,
+        sortState: targetSortState,
         rowsAffected: this.rowCount,
       });
     }
+
+    return true;
   }
 
   private sortMultipleColumns(sortState: SortState[]): IndexMap {
@@ -293,6 +305,15 @@ export class SortManager {
 
       const valueA = this.getValue(rowA, sort.column);
       const valueB = this.getValue(rowB, sort.column);
+      const isNullA = valueA === null || valueA === undefined;
+      const isNullB = valueB === null || valueB === undefined;
+
+      if (isNullA || isNullB) {
+        if (isNullA && isNullB) continue;
+        // Keep nulls last regardless of sort direction
+        return isNullA ? 1 : -1;
+      }
+
       const comparison = this.compareValues(valueA, valueB, true);
 
       if (comparison !== 0) {

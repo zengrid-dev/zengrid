@@ -24,6 +24,8 @@ import type { HeaderIcon } from '../../../types';
  * ```
  */
 export class TextHeaderRenderer implements HeaderRenderer {
+  private appliedCustomClasses = new WeakMap<HTMLElement, string[]>();
+
   /**
    * Initial render of header content
    */
@@ -36,7 +38,11 @@ export class TextHeaderRenderer implements HeaderRenderer {
 
     // Add custom class if provided
     if (params.config.className) {
-      element.classList.add(params.config.className);
+      const tokens = params.config.className.split(/\s+/).filter(Boolean);
+      element.classList.add(...tokens);
+      this.appliedCustomClasses.set(element, tokens);
+    } else {
+      this.appliedCustomClasses.delete(element);
     }
 
     // Add interactive class if header is interactive
@@ -134,13 +140,18 @@ export class TextHeaderRenderer implements HeaderRenderer {
       element.classList.remove('zg-header-interactive');
     }
 
-    // Update custom class
+    // Update custom class without wiping classes added by subclasses/grid
+    const prevCustom = this.appliedCustomClasses.get(element);
+    if (prevCustom && prevCustom.length > 0) {
+      element.classList.remove(...prevCustom);
+    }
     const customClass = params.config.className;
     if (customClass) {
-      // Remove old custom classes (all except base classes)
-      const baseClasses = ['zg-header-cell', 'zg-header-interactive'];
-      element.className = baseClasses.filter((cls) => element.classList.contains(cls)).join(' ');
-      element.classList.add(customClass);
+      const tokens = customClass.split(/\s+/).filter(Boolean);
+      element.classList.add(...tokens);
+      this.appliedCustomClasses.set(element, tokens);
+    } else {
+      this.appliedCustomClasses.delete(element);
     }
   }
 
@@ -157,6 +168,7 @@ export class TextHeaderRenderer implements HeaderRenderer {
       delete (element as any)._headerListeners;
     }
 
+    this.appliedCustomClasses.delete(element);
     // Clear content
     element.innerHTML = '';
   }
@@ -180,7 +192,7 @@ export class TextHeaderRenderer implements HeaderRenderer {
   protected createIconElement(icon: HeaderIcon, columnIndex: number): HTMLElement {
     const iconEl = document.createElement('span');
     iconEl.className = `zg-header-icon ${icon.className || ''}`;
-    iconEl.innerHTML = icon.content;
+    iconEl.textContent = icon.content;
     iconEl.style.cssText = `
       display: inline-flex;
       align-items: center;

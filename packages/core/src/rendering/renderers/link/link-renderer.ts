@@ -1,4 +1,7 @@
 import type { CellRenderer, RenderParams } from '../renderer.interface';
+import { sanitizeUrl } from '../renderer-utils';
+
+const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 /**
  * Configuration options for LinkRenderer
@@ -69,6 +72,8 @@ export interface LinkRendererOptions {
  * ```
  */
 export class LinkRenderer implements CellRenderer {
+  readonly cacheable = false;
+  private currentParams: WeakMap<HTMLElement, RenderParams> = new WeakMap();
   private options: LinkRendererOptions;
   private eventHandlers: Map<HTMLElement, (e: Event) => void>;
 
@@ -112,11 +117,12 @@ export class LinkRenderer implements CellRenderer {
         e.preventDefault();
         e.stopPropagation();
 
-        const url = this.getUrl(params);
-        const result = this.options.onClick!(url, params);
+        const currentParams = this.currentParams.get(element) ?? params;
+        const url = this.getUrl(currentParams);
+        const result = this.options.onClick!(url, currentParams);
 
-        // If onClick returns false, don't navigate
-        if (result !== false) {
+        // If onClick returns false or URL is rejected by policy, don't navigate
+        if (result !== false && url) {
           if (this.options.target === '_blank') {
             window.open(
               url,
@@ -142,8 +148,17 @@ export class LinkRenderer implements CellRenderer {
    * Optimized for performance during scrolling
    */
   update(element: HTMLElement, params: RenderParams): void {
+    this.currentParams.set(element, params);
     const linkElement = element.querySelector('a');
     if (!linkElement) return;
+
+    linkElement.dataset['row'] = String(params.cell.row);
+    linkElement.dataset['col'] = String(params.cell.col);
+    if (params.column?.field) {
+      linkElement.dataset['field'] = params.column.field;
+    } else {
+      delete linkElement.dataset['field'];
+    }
 
     // Get the URL to link to
     const url = this.getUrl(params);
@@ -211,6 +226,7 @@ export class LinkRenderer implements CellRenderer {
     }
 
     // Clear content and remove classes
+    this.currentParams.delete(element);
     element.innerHTML = '';
     element.classList.remove('zg-cell-link');
   }
@@ -255,12 +271,12 @@ export class LinkRenderer implements CellRenderer {
     }
     url = String(url);
 
-    // Add prefix if provided and URL doesn't already have a protocol
-    if (this.options.urlPrefix && url && !url.match(/^[a-zA-Z]+:\/\//)) {
+    // Add prefix if provided and URL doesn't already have a scheme
+    if (this.options.urlPrefix && url && !URL_SCHEME_RE.test(url.replace(/[\u0000-\u0020\u007F]+/g, ''))) {
       url = this.options.urlPrefix + url;
     }
 
-    return url;
+    return sanitizeUrl(url) ?? '';
   }
 
   /**

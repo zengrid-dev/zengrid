@@ -69,6 +69,7 @@ export interface ButtonRendererOptions {
  * ```
  */
 export class ButtonRenderer implements CellRenderer {
+  readonly cacheable = false;
   private options: Required<
     Omit<ButtonRendererOptions, 'label' | 'className' | 'disabled' | 'icon'>
   > & {
@@ -171,7 +172,7 @@ export class ButtonRenderer implements CellRenderer {
     // Update button content
     let buttonContent = '';
     if (this.options.icon) {
-      buttonContent += `<span class="button-icon">${this.options.icon}</span>`;
+      buttonContent += `<span class="button-icon">${escapeHtml(this.options.icon)}</span>`;
     }
     if (label !== null && label !== undefined) {
       buttonContent += `<span class="button-label">${escapeHtml(label)}</span>`;

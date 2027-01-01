@@ -1,48 +1,10 @@
-/**
- * ColumnModel - Reactive column state management (Core)
- *
- * @description
- * Single source of truth for column state. Minimal core with plugin support.
- *
- * Core responsibilities:
- * - State initialization and storage
- * - Reactive subscriptions (targeted & global)
- * - Width management with constraints
- * - Column lookup
- * - Plugin registration
- *
- * Features via plugins:
- * - Reordering: ColumnReorderPlugin
- * - Pinning: ColumnPinPlugin
- * - Visibility: ColumnVisibilityPlugin
- * - Grouping: ColumnGroupPlugin (future)
- *
- * @example
- * ```typescript
- * const columnModel = new ColumnModel(columns);
- *
- * // Add reordering capability
- * const reorder = new ColumnReorderPlugin(columnModel);
- * reorder.move('col-0', 2);
- *
- * // Add pinning capability
- * const pinning = new ColumnPinPlugin(columnModel);
- * pinning.pin('col-0', 'left');
- * ```
- */
-
 import { ReactiveState } from '@zengrid/shared';
 import type { StateSubscriber } from '@zengrid/shared';
 import type { ColumnDef } from '../../types/column';
 import type { ColumnState, ColumnEvent, ColumnConstraints } from './types';
+import { clampWidth, defaultConstraints, initialColumn } from './column-definition';
 
-const DEFAULT_WIDTH = 100;
-const DEFAULT_MIN_WIDTH = 50;
-const DEFAULT_MAX_WIDTH = 1000;
-
-/**
- * ColumnModel - Core state management
- */
+/** Reactive column state shared by layout, rendering and the public grid API. */
 export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
   private fieldToId = new Map<string, string>();
   private constraints = new Map<string, ColumnConstraints>();
@@ -52,67 +14,48 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
     this.initialize(definitions);
   }
 
-  // ============================================
-  // Initialization
-  // ============================================
+  override destroy(): void {
+    this.fieldToId.clear();
+    this.constraints.clear();
+    super.destroy();
+  }
 
-  private initialize(definitions: ColumnDef[]): void {
-    const usedIds = new Set<string>();
-    definitions.forEach((def, index) => {
-      let id = def.id ?? `col-${index}`;
-      if (usedIds.has(id)) {
-        // A user id that duplicates another column's id (user-supplied or
-        // auto-generated) would corrupt state lookups; fall back to a unique id.
-        let candidate = index;
-        do {
-          id = `col-${candidate++}`;
-        } while (usedIds.has(id));
+  /** @internal Replace the schema as one transaction, retaining all live subscribers. */
+  replaceDefinitions(definitions: ColumnDef[]): void {
+    this.batch(() => {
+      const previous = this.getKeys();
+      this.fieldToId.clear();
+      this.constraints.clear();
+      this.initialize(definitions, true);
+      for (const id of previous) {
+        if (this.constraints.has(id)) continue;
+        const state = this.getState(id)!;
+        this.deleteState(id, {
+          type: 'definition',
+          columnId: id,
+          oldValue: state.definition,
+          state,
+        });
       }
-      usedIds.add(id);
-      const width = def.width ?? DEFAULT_WIDTH;
-      const constraints = this.extractConstraints(def);
-      const actualWidth = this.applyConstraints(width, constraints);
-
-      const state: ColumnState = {
-        id,
-        dataIndex: index, // Store original data column index
-        field: def.field,
-        width,
-        actualWidth,
-        visible: true,
-        pinned: null,
-        order: index,
-        groupId: null,
-        definition: def,
-      };
-
-      this.setState(id, state, {
-        type: 'width',
-        columnId: id,
-        newValue: width,
-        actualValue: actualWidth,
-        state,
-      });
-
-      this.fieldToId.set(def.field, id);
-      this.constraints.set(id, constraints);
     });
   }
 
-  private extractConstraints(def: ColumnDef): ColumnConstraints {
-    return {
-      minWidth: def.minWidth ?? DEFAULT_MIN_WIDTH,
-      maxWidth: def.maxWidth ?? DEFAULT_MAX_WIDTH,
-    };
+  private initialize(definitions: ColumnDef[], replacing = false): void {
+    definitions.forEach((def, index) => {
+      const { state, constraints } = initialColumn(def, index, this.constraints);
+      const { id, width, actualWidth } = state;
+      const previous = this.getState(id)?.definition;
+      if (!this.fieldToId.has(def.field)) this.fieldToId.set(def.field, id);
+      this.constraints.set(id, constraints);
+      this.setState(
+        id,
+        state,
+        replacing
+          ? { type: 'definition', columnId: id, oldValue: previous, newValue: def, state }
+          : { type: 'width', columnId: id, newValue: width, actualValue: actualWidth, state }
+      );
+    });
   }
-
-  private applyConstraints(width: number, constraints: ColumnConstraints): number {
-    return Math.max(constraints.minWidth, Math.min(width, constraints.maxWidth));
-  }
-
-  // ============================================
-  // Subscriptions
-  // ============================================
 
   subscribe(columnId: string, subscriber: StateSubscriber<ColumnEvent>): () => void {
     return this.subscribeToKey(columnId, subscriber);
@@ -122,20 +65,12 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
     return this.subscribeGlobal(subscriber);
   }
 
-  // ============================================
-  // Width Management
-  // ============================================
-
   setWidth(columnId: string, width: number): void {
     const state = this.getState(columnId);
     if (!state) return;
 
-    const constraints = this.constraints.get(columnId) ?? {
-      minWidth: DEFAULT_MIN_WIDTH,
-      maxWidth: DEFAULT_MAX_WIDTH,
-    };
-
-    const actualWidth = this.applyConstraints(width, constraints);
+    const constraints = this.constraints.get(columnId) ?? defaultConstraints;
+    const actualWidth = clampWidth(width, constraints);
 
     this.setState(
       columnId,
@@ -156,30 +91,13 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
   }
 
   getWidths(): Array<{ id: string; width: number }> {
-    return this.getColumns()
-      .sort((a, b) => a.order - b.order)
-      .map((col) => ({ id: col.id, width: col.actualWidth }));
+    return this.getColumnsInOrder().map((col) => ({ id: col.id, width: col.actualWidth }));
   }
 
-  // ============================================
-  // Constraint Management
-  // ============================================
-
-  /**
-   * Get constraints for a column
-   * @param columnId - Column identifier
-   * @returns Constraints or undefined if column doesn't exist
-   */
   getConstraints(columnId: string): ColumnConstraints | undefined {
     return this.constraints.get(columnId);
   }
 
-  /**
-   * Set constraints for a column at runtime
-   * Re-clamps current width if it violates new constraints
-   * @param columnId - Column identifier
-   * @param constraints - New constraints (partial, merged with existing)
-   */
   setConstraints(columnId: string, newConstraints: Partial<ColumnConstraints>): void {
     const current = this.constraints.get(columnId);
     if (!current) return;
@@ -193,7 +111,7 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
     // Re-apply constraints to current width
     const state = this.getState(columnId);
     if (state) {
-      const actualWidth = this.applyConstraints(state.width, merged);
+      const actualWidth = clampWidth(state.width, merged);
       if (actualWidth !== state.actualWidth) {
         this.setState(
           columnId,
@@ -211,24 +129,12 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
     }
   }
 
-  /**
-   * Check if column allows resize
-   * @param columnId - Column identifier
-   * @returns true if resizable (default), false if explicitly disabled
-   */
   isResizable(columnId: string): boolean {
     const state = this.getState(columnId);
     return state?.definition.resizable !== false;
   }
 
-  // ============================================
-  // Plugin Support (Extensibility)
-  // ============================================
-
-  /**
-   * Update state (for plugins)
-   * @internal - Used by plugin implementations
-   */
+  /** @internal Update a column from a plugin. */
   updateState(columnId: string, updates: Partial<ColumnState>, event: ColumnEvent): void {
     const state = this.getState(columnId);
     if (!state) return;
@@ -237,17 +143,10 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
     this.setState(columnId, newState, event);
   }
 
-  /**
-   * Batch updates (for plugins)
-   * @internal - Used by plugin implementations
-   */
+  /** @internal Deliver plugin changes in one batch. */
   batchUpdate(updates: () => void): void {
     this.batch(updates);
   }
-
-  // ============================================
-  // Column Lookup
-  // ============================================
 
   getColumn(columnId: string): ColumnState | undefined {
     return this.getState(columnId);
@@ -260,43 +159,29 @@ export class ColumnModel extends ReactiveState<ColumnState, ColumnEvent> {
 
   getColumns(): ColumnState[] {
     const columns: ColumnState[] = [];
-    this.fieldToId.forEach((id) => {
+    this.constraints.forEach((_constraints, id) => {
       const state = this.getState(id);
       if (state) columns.push(state);
     });
     return columns;
   }
 
-  /**
-   * Get all visible columns (unordered)
-   */
   getVisibleColumns(): ColumnState[] {
     return this.getColumns().filter((col) => col.visible);
   }
 
-  /**
-   * Get visible columns in visual order (sorted by order property)
-   */
   getVisibleColumnsInOrder(): ColumnState[] {
     return this.getVisibleColumns().sort((a, b) => a.order - b.order);
   }
 
-  /**
-   * Get count of visible columns
-   */
   getVisibleCount(): number {
-    return this.getColumns().filter((col) => col.visible).length;
+    return this.getVisibleColumns().length;
   }
 
   getCount(): number {
-    return this.fieldToId.size;
+    return this.constraints.size;
   }
 
-  /**
-   * Get columns in visual order (sorted by order property)
-   * Used for mapping visual column index to column state
-   * @returns Columns sorted by visual order
-   */
   getColumnsInOrder(): ColumnState[] {
     return this.getColumns().sort((a, b) => a.order - b.order);
   }

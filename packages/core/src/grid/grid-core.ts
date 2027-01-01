@@ -1,8 +1,19 @@
-import type { CellRef, GridOptions, GridExportOptions, DataRequestState } from '../types';
+import type {
+  CellRef,
+  ColumnStateSnapshot,
+  GridOptions,
+  GridExportOptions,
+  DataRequestState,
+} from '../types';
+import type { DataRow, PatchOverlay, RowId, ZenGridEngine } from '@zengrid/engine';
+import type { DataReplaceEvent, EngineChangeEvent } from '../events/engine-events';
+import type { GridEngineBridge, GridEngineSignals } from './engine-bridge.types';
+import type { GridMutationService } from './mutation-contract.types';
 import type { GridPlugin } from '../reactive';
 import type { SlimGridContext } from './grid-context';
 import { createSlimContext, installAllPlugins } from './grid-setup';
 import { createThemeMethods, type ThemeMethods } from './grid-theme-methods';
+import { applyGridOptionUpdates } from './grid-options-update';
 import type { ZenGridTheme, PartialTheme } from '../theming/theme.interface';
 import { registerTheme, listThemes } from '../theming/theme-registry';
 import type { GridStoreImpl } from '../reactive/store';
@@ -10,7 +21,6 @@ import type { GridApiImpl } from './grid-api';
 import type { PluginHost } from './plugin-host';
 import type { HeaderRenderer } from '../rendering/headers';
 import type { GridEvents } from '../events';
-import { ArrayAccessor } from '../data/data-accessor/array-accessor';
 import {
   createSortApi,
   type SortApi,
@@ -34,12 +44,20 @@ import {
   type SelectionApi,
   createUndoRedoApi,
   type UndoRedoApi,
+  createAutofillApi,
+  type AutofillApi,
 } from './api';
 
 export class Zengrid {
   private ctx: SlimGridContext;
+  private engineBridge: GridEngineBridge;
   private _theme: ThemeMethods;
   private _renderWarningScheduled = false;
+
+  readonly engine: ZenGridEngine;
+  readonly changes: PatchOverlay;
+  readonly signals: GridEngineSignals;
+  readonly mutations: GridMutationService;
 
   readonly sort: SortApi;
   readonly filter: FilterApi;
@@ -52,12 +70,18 @@ export class Zengrid {
   readonly editing: EditingApi;
   readonly selection: SelectionApi;
   readonly undoRedo: UndoRedoApi;
+  readonly autofill: AutofillApi;
 
   constructor(container: HTMLElement, options: GridOptions) {
     this.ctx = createSlimContext(container, options);
+    this.engineBridge = this.ctx.engineBridge as GridEngineBridge;
+    this.engine = this.engineBridge.engine;
+    this.changes = this.engineBridge.changes;
+    this.signals = this.engineBridge.signals;
+    this.mutations = this.engineBridge.mutations;
     installAllPlugins(this.ctx);
 
-    this._theme = createThemeMethods(this.ctx as any);
+    this._theme = createThemeMethods(this.ctx);
 
     // Create namespaced API objects
     this.sort = createSortApi(this.ctx);
@@ -65,11 +89,12 @@ export class Zengrid {
     this.pagination = createPaginationApi(this.ctx);
     this.columns = createColumnApi(this.ctx);
     this.scroll = createScrollApi(this.ctx);
-    this.export = createExportApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.());
-    this.rows = createRowsApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.());
+    this.export = createExportApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.() ?? this.engineBridge.accessor);
+    this.rows = createRowsApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.() ?? this.engineBridge.accessor);
     this.editing = createEditingApi(this.ctx);
     this.selection = createSelectionApi(this.ctx);
     this.undoRedo = createUndoRedoApi(this.ctx);
+    this.autofill = createAutofillApi(this.ctx, () => (this.ctx as any)._getDataAccessor?.() ?? this.engineBridge.accessor);
 
     // state depends on sort + filter
     this.state = createStateApi(this.ctx, this.sort, this.filter);
@@ -82,24 +107,77 @@ export class Zengrid {
     this.ctx.state.data = data;
     this.ctx.optionsManager.update({ rowCount: data.length });
 
-    const dataAccessor = new ArrayAccessor(data);
+    const dataAccessor = this.engineBridge.setArrayData(data, 'setData');
     (this.ctx as any)._setDataAccessor?.(dataAccessor);
 
     if (this.ctx.pluginHost.has('infinite-scroll'))
       this.ctx.store.exec('infiniteScroll:init', data.length);
-    if (this.ctx.pluginHost.has('filter'))
-      this.ctx.store.exec('filter:init', this.ctx.options.colCount, dataAccessor);
     if (this.ctx.pluginHost.has('sort'))
       this.ctx.store.exec('sort:init', data.length, dataAccessor);
+    if (this.ctx.pluginHost.has('filter'))
+      this.ctx.store.exec('filter:init', this.ctx.options.colCount, dataAccessor);
 
-    // Auto-render so `new Zengrid(...)` + `setData(...)` shows data without a
-    // separate `render()`. render() is idempotent: first call runs setup, later
-    // calls just repaint the visible cells against the new data.
+    // A replacement can change the filtered row count, including 0 to 1.
+    // Resize the viewport before repainting any previously rendered results.
     if (this.ctx.options.autoRender !== false) {
-      if (!this.ctx.isDestroyed) this.render();
+      if (!this.ctx.isDestroyed) {
+        const alreadyRendered = this.ctx.gridApi.getMethod('lifecycle', 'isRendered')?.() ?? false;
+        this.render();
+        if (alreadyRendered && this.ctx.store.hasAction('rendering:syncAfterPipeline')) {
+          this.ctx.store.exec('rendering:syncAfterPipeline');
+        }
+      }
     } else {
       this.warnIfNeverRendered();
     }
+  }
+
+  /**
+   * Load a sparse remote page into the engine's SparseDataPlane without
+   * allocating an O(totalRows) dense array.
+   */
+  loadPage(pageIndex: number, rows: readonly DataRow[], totalRowCount?: number): void {
+    this.engineBridge.loadPage(pageIndex, rows, totalRowCount);
+    const dataAccessor = this.engineBridge.accessor;
+    (this.ctx as any)._setDataAccessor?.(dataAccessor);
+    const effectiveRowCount = totalRowCount ?? this.engineBridge.engine.dataPlane.rowCount;
+    this.ctx.optionsManager.update({ rowCount: effectiveRowCount });
+    if (this.ctx.store.hasAction('rendering:setRowCount')) {
+      this.ctx.store.exec('rendering:setRowCount', effectiveRowCount);
+    }
+    if (this.ctx.options.autoRender !== false && !this.ctx.isDestroyed) {
+      const alreadyRendered = this.ctx.gridApi.getMethod('lifecycle', 'isRendered')?.() ?? false;
+      this.render();
+      if (alreadyRendered && this.ctx.store.hasAction('rendering:refresh')) {
+        this.refresh();
+      }
+    }
+  }
+
+  discardPage(pageIndex: number): void {
+    this.engineBridge.discardPage(pageIndex);
+    if (this.ctx.store.hasAction('rendering:refresh') && !this.ctx.isDestroyed) {
+      this.refresh();
+    }
+  }
+
+  reloadPage(pageIndex: number, rows: readonly DataRow[]): void {
+    this.engineBridge.reloadPage(pageIndex, rows);
+    if (this.ctx.store.hasAction('rendering:refresh') && !this.ctx.isDestroyed) {
+      this.refresh();
+    }
+  }
+
+  pinPage(pageIndex: number): void {
+    this.engineBridge.pinPage(pageIndex);
+  }
+
+  unpinPage(pageIndex: number): void {
+    this.engineBridge.unpinPage(pageIndex);
+  }
+
+  pinRow(rowId: RowId): boolean {
+    return this.engineBridge.pinRow(rowId);
   }
 
   /**
@@ -186,11 +264,18 @@ export class Zengrid {
 
   destroy(): void {
     if (this.ctx.isDestroyed) return;
+    this.ctx.events.emit('destroy', { timestamp: Date.now() });
+    this.ctx.isDestroyed = true;
+    const cleanups = this.ctx._cleanup;
+    if (cleanups) {
+      while (cleanups.length > 0) cleanups.pop()?.();
+    }
     this._theme.destroyAutoTheme();
+    this.engineBridge.dispose();
     this.ctx.pluginHost?.destroy?.();
     this.ctx.optionsManager?.destroy?.();
+    this.ctx.events.removeAllListeners();
     this.ctx.container.classList.remove('zg-grid');
-    this.ctx.isDestroyed = true;
   }
 
   // --- Options / Stats ---
@@ -200,10 +285,7 @@ export class Zengrid {
   }
 
   updateOptions(options: Partial<GridOptions>): void {
-    const change = this.ctx.optionsManager.update(options);
-    if (!change) return;
-    this.ctx.store.exec('rendering:updateScroller');
-    this.ctx.store.exec('rendering:refresh');
+    applyGridOptionUpdates(this.ctx, this.engineBridge, options);
   }
 
   getStats() {
@@ -288,12 +370,35 @@ export class Zengrid {
 
   // --- Events ---
 
-  on<K extends keyof GridEvents>(event: K, handler: (payload: GridEvents[K]) => void): void {
-    this.ctx.events.on(event, handler);
+  on<K extends keyof GridEvents>(event: K, handler: (payload: GridEvents[K]) => void): () => void {
+    return this.ctx.events.on(event, handler);
   }
 
   off<K extends keyof GridEvents>(event: K, handler: (payload: GridEvents[K]) => void): void {
     this.ctx.events.off(event, handler);
+  }
+
+  /** Subscribe to typed dataset replacement events (setData/loadPage/reloadPage/discardPage). */
+  onDataReplace(handler: (payload: DataReplaceEvent) => void): () => void {
+    return this.engineBridge.dataEvents.on('data:replace', handler);
+  }
+
+  /** Subscribe to semantic ZenGridEngine patch/transaction state change summaries. */
+  onEngineChange(handler: (payload: EngineChangeEvent) => void): () => void {
+    return this.engineBridge.dataEvents.on('engine:change', handler);
+  }
+
+  // --- Column state convenience forwards ---
+
+  getColumnState(): ColumnStateSnapshot[] {
+    return this.columns.getState();
+  }
+
+  applyColumnState(
+    state: ColumnStateSnapshot[],
+    options?: { applyWidth?: boolean; applyVisibility?: boolean; applyOrder?: boolean }
+  ): void {
+    this.columns.applyState(state, options);
   }
 
   // --- Plugin System ---

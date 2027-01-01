@@ -33,7 +33,55 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
       let hasMoreRows = true;
       let virtualRowOffset = 0;
       let actualRowCount = 0;
+      let disposed = false;
       let viewportSubscription: (() => void) | null = null;
+
+      function shiftRowStoreAfterPrune(rowsRemoved: number, prunedHeight: number): void {
+        if (rowsRemoved <= 0) return;
+
+        const currentTop = store.get('scroll.top') as number | undefined;
+        if (typeof currentTop === 'number') {
+          store.set('scroll.top', Math.max(0, currentTop - prunedHeight));
+        }
+
+        const ranges = store.get('selection.ranges') as
+          | Array<{
+              startRow: number;
+              endRow: number;
+              startCol: number;
+              endCol: number;
+            }>
+          | undefined;
+        if (Array.isArray(ranges)) {
+          const shifted = [];
+          for (let i = 0; i < ranges.length; i++) {
+            const r = ranges[i];
+            if (r.endRow < rowsRemoved) continue;
+            shifted.push({
+              ...r,
+              startRow: Math.max(0, r.startRow - rowsRemoved),
+              endRow: r.endRow - rowsRemoved,
+            });
+          }
+          store.set('selection.ranges', shifted);
+        }
+
+        const active = store.get('selection.active') as { row: number; col: number } | null | undefined;
+        if (active) {
+          store.set(
+            'selection.active',
+            active.row < rowsRemoved ? null : { ...active, row: active.row - rowsRemoved }
+          );
+        }
+
+        const editing = store.get('editing.active') as { row: number; col: number } | null | undefined;
+        if (editing) {
+          store.set(
+            'editing.active',
+            editing.row < rowsRemoved ? null : { ...editing, row: editing.row - rowsRemoved }
+          );
+        }
+      }
 
       store.extend('infiniteScroll.loading', false, 'infinite-scroll');
       store.extend(
@@ -68,24 +116,37 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
           const currentRowCount = state.rowCount;
           const newRows = await options.onLoadMoreRows(currentRowCount);
 
+          if (disposed) return;
+
           if (!newRows || newRows.length === 0) {
             hasMoreRows = false;
             return;
           }
 
           const currentData = state.data;
-          let updatedData = [...currentData, ...newRows];
+          // In-place append avoids O(n²) cumulative array cloning across batches.
+          for (let i = 0; i < newRows.length; i++) {
+            currentData.push(newRows[i]);
+          }
           actualRowCount += newRows.length;
+
+          const scroller = options.getScroller();
 
           // Sliding Window: Prune old rows if enabled
           if (options.enableSlidingWindow) {
             const windowSize = options.windowSize ?? 1000;
             const pruneThreshold = options.pruneThreshold ?? windowSize + 200;
 
-            if (updatedData.length > pruneThreshold) {
-              const rowsToRemove = updatedData.length - windowSize;
-              updatedData = updatedData.slice(rowsToRemove);
+            if (currentData.length > pruneThreshold) {
+              const rowsToRemove = currentData.length - windowSize;
+              const prunedHeight =
+                scroller && rowsToRemove <= scroller.rowCount
+                  ? scroller.getRowOffset(rowsToRemove)
+                  : 0;
+              currentData.splice(0, rowsToRemove);
               virtualRowOffset += rowsToRemove;
+
+              shiftRowStoreAfterPrune(rowsToRemove, prunedHeight);
 
               if (options.onDataPruned) {
                 options.onDataPruned(rowsToRemove, virtualRowOffset);
@@ -93,24 +154,32 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
             }
           }
 
-          options.setRowCount(updatedData.length);
-          options.setData(updatedData);
+          options.setRowCount(currentData.length);
+          options.setData(currentData);
 
-          const scroller = options.getScroller();
           if (scroller) {
-            scroller.setRowCount(updatedData.length);
+            scroller.setRowCount(currentData.length);
             const dom = options.getDOM();
-            if (dom) dom.updateCanvasSize(scroller.getTotalWidth(), scroller.getTotalHeight());
+            if (dom) {
+              const domHeight =
+                typeof scroller.getScrollHeight === 'function'
+                  ? scroller.getScrollHeight()
+                  : scroller.getTotalHeight();
+              dom.updateCanvasSize(scroller.getTotalWidth(), domHeight);
+            }
           }
 
           options.refresh();
           updateStats();
         } catch (error) {
+          if (disposed) return;
           console.error('Error loading more rows:', error);
           hasMoreRows = false;
         } finally {
           isLoadingMoreRows = false;
-          store.set('infiniteScroll.loading', false);
+          if (!disposed) {
+            store.set('infiniteScroll.loading', false);
+          }
         }
       }
 
@@ -171,6 +240,7 @@ export function createInfiniteScrollPlugin(options: InfiniteScrollPluginOptions)
       return {
         teardown: [
           () => {
+            disposed = true;
             if (viewportSubscription) {
               viewportSubscription();
               viewportSubscription = null;

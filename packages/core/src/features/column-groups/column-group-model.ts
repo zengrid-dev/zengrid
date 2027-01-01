@@ -3,7 +3,7 @@
  * Uses DependencyGraph for hierarchy validation and traversal
  */
 
-import { DependencyGraph } from '../../utils/dependency-graph';
+import { DependencyGraph } from '@zengrid/shared';
 import { ColumnGroup, ColumnGroupModelConfig, ValidationResult, GroupNode } from './types';
 
 /**
@@ -28,12 +28,12 @@ const DEFAULT_CONFIG: Required<ColumnGroupModelConfig> = {
  */
 export class ColumnGroupModel {
   private groups: Map<string, ColumnGroup> = new Map();
-  private dependencyGraph: DependencyGraph<string>;
+  private dependencyGraph: DependencyGraph;
   private config: Required<ColumnGroupModelConfig>;
 
   constructor(config: ColumnGroupModelConfig = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
-    this.dependencyGraph = new DependencyGraph<string>();
+    this.dependencyGraph = new DependencyGraph();
   }
 
   /**
@@ -131,57 +131,75 @@ export class ColumnGroupModel {
       throw new Error(`Group not found: ${groupId}`);
     }
 
-    // Handle parent change
-    if (updates.parentGroupId !== undefined && updates.parentGroupId !== group.parentGroupId) {
-      // Remove old parent dependency
-      if (group.parentGroupId) {
-        this.dependencyGraph.removeDependency(groupId, group.parentGroupId);
-        const oldParent = this.groups.get(group.parentGroupId);
-        if (oldParent) {
-          oldParent.children = oldParent.children.filter((id) => id !== groupId);
-        }
-      }
+    const parentChanging =
+      updates.parentGroupId !== undefined && updates.parentGroupId !== group.parentGroupId;
+    const oldParentId = group.parentGroupId;
+    const newParentId = parentChanging ? updates.parentGroupId! : oldParentId;
 
-      // Add new parent dependency
-      if (updates.parentGroupId) {
-        this.dependencyGraph.addDependency(groupId, updates.parentGroupId);
-        const newParent = this.groups.get(updates.parentGroupId);
-        if (newParent && !newParent.children.includes(groupId)) {
-          newParent.children.push(groupId);
+    // Validate before any mutation
+    if (parentChanging && newParentId !== null) {
+      if (newParentId === groupId) {
+        throw new Error(`Group cannot be its own parent: ${groupId}`);
+      }
+      if (!this.groups.has(newParentId)) {
+        throw new Error(`Parent group not found: ${newParentId}`);
+      }
+      if (this.config.validateHierarchy) {
+        if (this.dependencyGraph.wouldCreateCycle(groupId, newParentId)) {
+          throw new Error(`Update would create a cycle in group hierarchy`);
+        }
+        const parentAncestors = this.getAncestorGroups(newParentId);
+        if (parentAncestors.length + 1 >= this.config.maxDepth) {
+          throw new Error(`Max depth exceeded: ${this.config.maxDepth}`);
         }
       }
     }
 
-    // Validate before update
-    if (this.config.validateHierarchy && updates.parentGroupId !== undefined) {
-      // Check if update would create a cycle
-      const tempGraph = new DependencyGraph<string>();
-      this.dependencyGraph.getNodes().forEach((node) => {
-        tempGraph.addNode(node);
-        this.dependencyGraph.getDependencies(node).forEach((dep) => {
-          if (node === groupId && dep === group.parentGroupId) {
-            // Skip old parent dependency
-            return;
+    // Apply graph and parent/child updates with rollback on error
+    if (parentChanging) {
+      const oldParent = oldParentId ? this.groups.get(oldParentId) : undefined;
+      const prevOldChildren = oldParent ? [...oldParent.children] : undefined;
+      const newParent = newParentId ? this.groups.get(newParentId) : undefined;
+      const prevNewChildren = newParent ? [...newParent.children] : undefined;
+
+      try {
+        if (oldParentId) {
+          this.dependencyGraph.removeDependency(groupId, oldParentId);
+          if (oldParent) {
+            oldParent.children = oldParent.children.filter((id) => id !== groupId);
           }
-          tempGraph.addDependency(node, dep);
-        });
-      });
+        }
 
-      // Add new parent dependency if specified
-      if (updates.parentGroupId) {
-        tempGraph.addDependency(groupId, updates.parentGroupId);
-      }
+        if (newParentId) {
+          this.dependencyGraph.addDependency(groupId, newParentId);
+          if (newParent && !newParent.children.includes(groupId)) {
+            newParent.children.push(groupId);
+          }
+        }
 
-      if (tempGraph.hasCycle()) {
-        throw new Error(`Update would create a cycle in group hierarchy`);
+        Object.assign(group, updates);
+      } catch (err) {
+        // Rollback graph and parent/child lists
+        if (newParentId) {
+          this.dependencyGraph.removeDependency(groupId, newParentId);
+          if (newParent && prevNewChildren) {
+            newParent.children = prevNewChildren;
+          }
+        }
+        if (oldParentId) {
+          this.dependencyGraph.addDependency(groupId, oldParentId);
+          if (oldParent && prevOldChildren) {
+            oldParent.children = prevOldChildren;
+          }
+        }
+        throw err;
       }
+    } else {
+      Object.assign(group, updates);
     }
-
-    // Apply updates
-    Object.assign(group, updates);
 
     // Recalculate levels if needed
-    if (this.config.autoCalculateLevels && updates.parentGroupId !== undefined) {
+    if (this.config.autoCalculateLevels && parentChanging) {
       this.recalculateAllLevels();
     }
   }
@@ -347,21 +365,8 @@ export class ColumnGroupModel {
     }
 
     // Check if adding this group would create a cycle
-    if (group.parentGroupId) {
-      const tempGraph = new DependencyGraph<string>();
-      this.dependencyGraph.getNodes().forEach((node) => {
-        tempGraph.addNode(node);
-        this.dependencyGraph.getDependencies(node).forEach((dep) => {
-          tempGraph.addDependency(node, dep);
-        });
-      });
-      tempGraph.addNode(group.groupId);
-      if (group.parentGroupId) {
-        tempGraph.addDependency(group.groupId, group.parentGroupId);
-      }
-      if (tempGraph.hasCycle()) {
-        errors.push('Adding this group would create a cycle');
-      }
+    if (group.parentGroupId && this.dependencyGraph.wouldCreateCycle(group.groupId, group.parentGroupId)) {
+      errors.push('Adding this group would create a cycle');
     }
 
     return {
@@ -379,7 +384,7 @@ export class ColumnGroupModel {
     const warnings: string[] = [];
 
     // Check for cycles
-    if (this.dependencyGraph.hasCycle()) {
+    if (this.dependencyGraph.detectCycles().length > 0) {
       errors.push('Hierarchy contains cycles');
     }
 

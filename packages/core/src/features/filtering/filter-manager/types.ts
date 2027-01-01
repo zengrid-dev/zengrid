@@ -13,6 +13,11 @@ export interface FilterManagerOptions {
   colCount: number;
 
   /**
+   * Optional total row count used to report matched row counts in filter:end events.
+   */
+  rowCount?: number;
+
+  /**
    * Event emitter for grid events
    */
   events?: EventEmitter<GridEvents>;

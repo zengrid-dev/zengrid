@@ -72,9 +72,10 @@ export class ImageRenderer implements CellRenderer {
     img.loading = 'lazy';
     img.alt = this.extractAlt(params.value) || this.options.alt!;
 
-    // Error handling
+    // Error handling - guard against infinite loop when relative fallbackSrc fails
     img.onerror = () => {
-      if (this.options.fallbackSrc && img.src !== this.options.fallbackSrc) {
+      if (this.options.fallbackSrc && img.dataset['fallbackAttempted'] !== 'true') {
+        img.dataset['fallbackAttempted'] = 'true';
         img.src = this.options.fallbackSrc;
       } else {
         img.style.display = 'none';
@@ -104,6 +105,7 @@ export class ImageRenderer implements CellRenderer {
   private updateImage(img: HTMLImageElement, value: any): void {
     const src = this.extractSrc(value);
     if (src && img.src !== src) {
+      delete img.dataset['fallbackAttempted'];
       img.style.display = '';
       img.src = src;
     } else if (!src) {

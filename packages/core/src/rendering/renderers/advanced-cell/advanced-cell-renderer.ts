@@ -150,7 +150,17 @@ export class AdvancedCellRenderer implements CellRenderer {
   destroy(element: HTMLElement): void {
     element.innerHTML = '';
     element.classList.remove('zg-cell-advanced');
-    element.style.cssText = 'position: absolute;';
+    element.style.display = '';
+    element.style.flexDirection = '';
+    element.style.gap = '';
+    element.style.alignItems = '';
+    if (this.options.conditions) {
+      for (const condition of this.options.conditions) {
+        if (condition.className) {
+          element.classList.remove(condition.className);
+        }
+      }
+    }
   }
 
   private createCompositeElement(config: CompositeElement, params: RenderParams): HTMLElement {
@@ -173,7 +183,7 @@ export class AdvancedCellRenderer implements CellRenderer {
 
     switch (config.type) {
       case 'icon':
-        el.innerHTML = value || '';
+        el.textContent = value ?? '';
         break;
       case 'text':
         el.textContent = value ?? '';

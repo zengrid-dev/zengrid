@@ -1,4 +1,6 @@
-export const EVENT_MAP: Record<string, string> = {
+import type { GridEvents } from '@zengrid/core';
+
+export const EVENT_MAP = {
   // Cell events
   'cell:click': 'cellClick',
   'cell:doubleClick': 'cellDoubleClick',
@@ -17,9 +19,12 @@ export const EVENT_MAP: Record<string, string> = {
   'edit:end': 'editEnd',
   'edit:commit': 'editCommit',
   'edit:cancel': 'editCancel',
+  'edit:rowStart': 'editRowStart',
+  'edit:rowCommit': 'editRowCommit',
+  'edit:rowCancel': 'editRowCancel',
 
   // Scroll events
-  'scroll': 'scroll',
+  scroll: 'scroll',
   'scroll:start': 'scrollStart',
   'scroll:end': 'scrollEnd',
 
@@ -80,11 +85,11 @@ export const EVENT_MAP: Record<string, string> = {
   'undo-redo:change': 'undoRedoChange',
 
   // Destroy
-  'destroy': 'gridDestroy',
+  destroy: 'gridDestroy',
 
   // Error events
-  'error': 'gridError',
-  'warning': 'gridWarning',
+  error: 'gridError',
+  warning: 'gridWarning',
 
   // Row events
   'row:insert': 'rowInsert',
@@ -92,7 +97,16 @@ export const EVENT_MAP: Record<string, string> = {
   'row:move': 'rowMove',
 
   // Clipboard events
-  'copy': 'copy',
-  'cut': 'cut',
-  'paste': 'paste',
-};
+  copy: 'copy',
+  cut: 'cut',
+  paste: 'paste',
+} as const satisfies Record<keyof GridEvents, string>;
+
+export const HIGH_FREQUENCY_EVENTS: ReadonlySet<keyof GridEvents> = new Set<keyof GridEvents>([
+  'scroll',
+  'column:drag',
+  'header:hover',
+  'key:down',
+  'key:up',
+  'key:press',
+]);

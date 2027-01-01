@@ -28,7 +28,7 @@
           }
         ],
         "compiler": "tsc",
-        "external": ["@zengrid/shared"]
+        "external": ["@zengrid/shared", "@zengrid/engine"]
       }
     },
     "test": {

@@ -19,6 +19,11 @@ export interface CellPoolOptions {
    * @default 500
    */
   maxSize?: number;
+
+  /**
+   * Optional hook invoked before a cell element is reset or removed.
+   */
+  onRelease?: (element: HTMLElement, key: string) => void;
 }
 
 /**

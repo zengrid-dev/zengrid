@@ -90,9 +90,13 @@ export class SubscriptionManager<E> implements ISubscriptionManager<E> {
       }
     });
 
-    // Notify global subscribers
+    // Notify global subscribers (avoid push(...events) stack overflow on >100k batches)
     const allEvents: E[] = [];
-    eventsByKey.forEach((events) => allEvents.push(...events));
+    eventsByKey.forEach((events) => {
+      for (let i = 0; i < events.length; i++) {
+        allEvents.push(events[i]);
+      }
+    });
 
     this.globalSubscribers.forEach((sub) => {
       try {

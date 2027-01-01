@@ -250,18 +250,29 @@ export class FilterCompiler {
           return !value.includes(val);
         };
 
-      case 'regex':
-        // Expects value to be a regex pattern string
+      case 'regex': {
+        // Compile once with safe limits and respect `caseSensitive`.
+        const pattern = String(value);
+        if (
+          pattern.length > MAX_REGEX_PATTERN_LENGTH ||
+          NESTED_QUANTIFIER_RE.test(pattern) ||
+          BACKREF_RE.test(pattern)
+        ) {
+          console.warn(`Unsafe regex pattern rejected: ${pattern.slice(0, 64)}`);
+          return () => false;
+        }
+        let regex: RegExp;
+        try {
+          regex = new RegExp(pattern, caseSensitive ? '' : 'i');
+        } catch (err) {
+          console.warn(`Invalid regex pattern: ${value}`, err);
+          return () => false;
+        }
         return (val: any) => {
           if (val == null) return false;
-          try {
-            const regex = new RegExp(String(value), 'i');
-            return regex.test(String(val));
-          } catch (err) {
-            console.warn(`Invalid regex pattern: ${value}`, err);
-            return false;
-          }
+          return regex.test(String(val));
         };
+      }
 
       default:
         console.warn(`Unknown filter operator: ${operator}`);
@@ -310,3 +321,10 @@ function toBigInt(value: unknown): bigint | null {
   }
   return null;
 }
+
+const MAX_REGEX_PATTERN_LENGTH = 256;
+// Reject nested quantifiers such as (a+)+, (a*)+, (a{2,}){2,} and backreferences
+// that can trigger catastrophic backtracking on ordinary inputs.
+const NESTED_QUANTIFIER_RE =
+  /\((?:[^()\\]|\\.)*(?:[+*]|\{\d+(?:,\d*)?\})(?:[^()\\]|\\.)*\)\s*[+*{]/;
+const BACKREF_RE = /\\[1-9]/;

@@ -155,11 +155,12 @@ export class RendererCache implements IRendererCache {
       ? `${state.isSelected ? 's' : ''}${state.isActive ? 'a' : ''}${state.isEditing ? 'e' : ''}`
       : '';
 
-    return `${rendererName}:${col}:${valueStr}:${stateStr}`;
+    return `${rendererName}:${col}:${stateStr}:${valueStr}`;
   }
 
   private static serializeValue(value: any): string {
-    if (value === null || value === undefined) return '';
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
 
     const valueType = typeof value;
     if (

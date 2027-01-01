@@ -1,132 +1,80 @@
+import { RingBuffer } from '../ring-buffer';
 import type { ICommand, ICommandStack, ICommandStackOptions } from './command-stack.interface';
 
 /**
- * Implementation of a command stack for undo/redo functionality.
- *
- * Time Complexity:
- * - execute: O(1)
- * - undo: O(1)
- * - redo: O(1)
- * - canUndo/canRedo: O(1)
- * - clear: O(1)
- *
- * Space Complexity: O(n) where n is the number of commands (up to maxSize)
+ * CommandStack backed by RingBuffer for true O(1) execute/evict/undo/redo.
  */
 export class CommandStack implements ICommandStack {
-  private undoStack: ICommand[] = [];
+  private undoStack: RingBuffer<ICommand>;
   private redoStack: ICommand[] = [];
   private readonly maxSize: number;
 
   constructor(options: ICommandStackOptions = {}) {
     this.maxSize = options.maxSize ?? 100;
-
     if (this.maxSize < 1) {
       throw new Error('maxSize must be at least 1');
     }
+    this.undoStack = new RingBuffer<ICommand>(this.maxSize);
   }
 
-  /**
-   * Executes a command and adds it to the undo stack.
-   * Clears the redo stack as new actions invalidate the redo history.
-   */
   execute(command: ICommand): void {
     if (!command) {
       throw new Error('Command cannot be null or undefined');
     }
-
     command.execute();
     this.undoStack.push(command);
-    this.redoStack = [];
-
-    // Enforce max size by removing oldest commands
-    if (this.undoStack.length > this.maxSize) {
-      this.undoStack.shift();
-    }
+    this.redoStack.length = 0;
   }
 
-  /**
-   * Undoes the last executed command.
-   */
   undo(): boolean {
-    if (!this.canUndo()) {
-      return false;
-    }
-
+    if (this.undoStack.isEmpty()) return false;
     const command = this.undoStack.pop()!;
     command.undo();
     this.redoStack.push(command);
-
     return true;
   }
 
-  /**
-   * Redoes the last undone command.
-   */
   redo(): boolean {
-    if (!this.canRedo()) {
-      return false;
-    }
-
+    if (this.redoStack.length === 0) return false;
     const command = this.redoStack.pop()!;
-
-    // Use custom redo if available, otherwise use execute
     if (command.redo) {
       command.redo();
     } else {
       command.execute();
     }
-
     this.undoStack.push(command);
-
     return true;
   }
 
-  /**
-   * Checks if there are commands that can be undone.
-   */
   canUndo(): boolean {
-    return this.undoStack.length > 0;
+    return !this.undoStack.isEmpty();
   }
 
-  /**
-   * Checks if there are commands that can be redone.
-   */
   canRedo(): boolean {
     return this.redoStack.length > 0;
   }
 
-  /**
-   * Clears all commands from both stacks.
-   */
   clear(): void {
-    this.undoStack = [];
-    this.redoStack = [];
+    this.undoStack.clear();
+    this.redoStack.length = 0;
   }
 
-  /**
-   * Gets the number of commands in the undo stack.
-   */
   getUndoCount(): number {
-    return this.undoStack.length;
+    return this.undoStack.size();
   }
 
-  /**
-   * Gets the number of commands in the redo stack.
-   */
   getRedoCount(): number {
     return this.redoStack.length;
   }
 
-  /**
-   * Gets the descriptions of all commands in the undo stack.
-   */
   getUndoHistory(): string[] {
-    return this.undoStack.map((cmd, idx) => cmd.description ?? `Command ${idx + 1}`);
+    const history: string[] = [];
+    this.undoStack.forEach((cmd, idx) => {
+      history.push(cmd.description ?? `Command ${idx + 1}`);
+    });
+    return history;
   }
 
-  /**
-   * Gets the descriptions of all commands in the redo stack.
-   */
   getRedoHistory(): string[] {
     return this.redoStack.map((cmd, idx) => cmd.description ?? `Command ${idx + 1}`);
   }

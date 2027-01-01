@@ -76,9 +76,10 @@ function countNodes<T>(node: IntervalNode<T> | null): number {
  */
 export function validate<T>(
   root: IntervalNode<T> | null,
-  comparator: (a: Interval, b: Interval) => number
+  comparator: (a: Interval, b: Interval) => number,
+  balanced = false
 ): boolean {
-  return validateNode(root, comparator);
+  return validateNode(root, comparator, balanced);
 }
 
 /**

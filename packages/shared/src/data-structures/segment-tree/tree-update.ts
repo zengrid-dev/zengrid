@@ -28,7 +28,9 @@ export function updateTree<T>(
 
   if (index <= mid) {
     updateTree(tree, lazy, aggregate, useLazy, pushDownFn, leftChild, start, mid, index, value);
+    if (useLazy) pushDownFn(rightChild, mid + 1, end);
   } else {
+    if (useLazy) pushDownFn(leftChild, start, mid);
     updateTree(tree, lazy, aggregate, useLazy, pushDownFn, rightChild, mid + 1, end, index, value);
   }
 
@@ -38,6 +40,7 @@ export function updateTree<T>(
 export function rangeUpdateLazy<T>(
   tree: T[],
   lazy: T[],
+  hasLazy: Uint8Array,
   aggregate: AggregateFunction<T>,
   pushDownFn: (node: number, start: number, end: number) => void,
   node: number,
@@ -54,7 +57,8 @@ export function rangeUpdateLazy<T>(
   }
 
   if (start >= left && end <= right) {
-    lazy[node] = aggregate(lazy[node], value);
+    lazy[node] = hasLazy[node] === 1 ? aggregate(lazy[node], value) : value;
+    hasLazy[node] = 1;
     pushDownFn(node, start, end);
     return;
   }
@@ -63,8 +67,8 @@ export function rangeUpdateLazy<T>(
   const leftChild = SegmentTreeUtils.leftChild(node);
   const rightChild = SegmentTreeUtils.rightChild(node);
 
-  rangeUpdateLazy(tree, lazy, aggregate, pushDownFn, leftChild, start, mid, left, right, value);
-  rangeUpdateLazy(tree, lazy, aggregate, pushDownFn, rightChild, mid + 1, end, left, right, value);
+  rangeUpdateLazy(tree, lazy, hasLazy, aggregate, pushDownFn, leftChild, start, mid, left, right, value);
+  rangeUpdateLazy(tree, lazy, hasLazy, aggregate, pushDownFn, rightChild, mid + 1, end, left, right, value);
 
   pushDownFn(leftChild, start, mid);
   pushDownFn(rightChild, mid + 1, end);

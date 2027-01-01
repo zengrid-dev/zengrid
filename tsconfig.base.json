@@ -16,6 +16,7 @@
     "baseUrl": ".",
     "paths": {
       "@zengrid/core": ["packages/core/src/index.ts"],
+      "@zengrid/engine": ["packages/engine/src/index.ts"],
       "@zengrid/pro": ["packages/pro/src/index.ts"],
       "@zengrid/enterprise": ["packages/enterprise/src/index.ts"],
       "@zengrid/license": ["packages/license/src/index.ts"],

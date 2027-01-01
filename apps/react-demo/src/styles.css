@@ -1,0 +1,50 @@
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #1c1917;
+  background: #fafaf9;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-header {
+  padding: 12px 20px;
+  border-bottom: 1px solid #e7e5e4;
+  background: #fff;
+}
+
+.app-header h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.app-stats {
+  display: flex;
+  gap: 24px;
+  font-size: 13px;
+  color: #57534e;
+}
+
+.app-stats output {
+  font-weight: 600;
+  color: #1c1917;
+}
+
+.grid-host {
+  flex: 1;
+  min-height: 0;
+}

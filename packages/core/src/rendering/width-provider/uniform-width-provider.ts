@@ -65,6 +65,13 @@ export class UniformWidthProvider implements WidthProvider {
     return Math.floor(offset / this.colWidth);
   }
 
+  setColCount(colCount: number): void {
+    if (colCount < 0) {
+      throw new RangeError('Column count must be non-negative');
+    }
+    this.colCount = colCount;
+  }
+
   get length(): number {
     return this.colCount;
   }

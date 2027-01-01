@@ -1,9 +1,9 @@
-import { Injector } from '@angular/core';
+import { Injector, runInInjectionContext } from '@angular/core';
 import type {
-  GridPlugin,
-  GridStore,
   GridApiInterface,
+  GridPlugin,
   GridPluginSetupContext,
+  GridStore,
   PluginDisposable,
 } from '@zengrid/core';
 
@@ -12,23 +12,31 @@ export class AngularPluginWrapper implements GridPlugin {
   readonly phase: number;
   readonly dependencies?: string[];
 
+  private readonly plugin: GridPlugin;
+  private disposed = false;
+
   constructor(
     private readonly injector: Injector,
-    private readonly pluginFactory: (injector: Injector) => GridPlugin,
+    pluginFactory: (injector: Injector) => GridPlugin,
   ) {
-    const plugin = this.pluginFactory(this.injector);
-    this.name = plugin.name;
-    this.phase = plugin.phase;
-    this.dependencies = plugin.dependencies;
+    this.plugin = runInInjectionContext(this.injector, () => pluginFactory(this.injector));
+    this.name = this.plugin.name;
+    this.phase = this.plugin.phase;
+    this.dependencies = this.plugin.dependencies;
   }
 
-  setup(store: GridStore, api: GridApiInterface, context: GridPluginSetupContext): PluginDisposable | void {
-    const plugin = this.pluginFactory(this.injector);
-    return plugin.setup(store, api, context);
+  setup(
+    store: GridStore,
+    api: GridApiInterface,
+    context: GridPluginSetupContext,
+  ): PluginDisposable | void {
+    return this.plugin.setup(store, api, context);
   }
 
   dispose(): void {
-    // Plugin cleanup handled by PluginHost
+    if (this.disposed) return;
+    this.disposed = true;
+    this.plugin.dispose?.();
   }
 }
 

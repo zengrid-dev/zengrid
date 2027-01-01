@@ -8,6 +8,7 @@ export interface FilterUIPluginOptions {
   getColumnDef: (dataCol: number) => ColumnDef | undefined;
   getColumnModel: () => ColumnModel | null;
   getContainer: () => HTMLElement;
+  getDataAccessor?: () => import('../../data/data-accessor').DataAccessor | null;
 }
 
 export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin {
@@ -41,10 +42,11 @@ export function createFilterUIPlugin(options: FilterUIPluginOptions): GridPlugin
               store.exec('filter:clearColumn', column);
             },
             getColumnValues: (dataCol: number) => {
+              const accessor = options.getDataAccessor?.();
               const raw = (store.get('rows.raw') as unknown[][]) ?? [];
               const values = new Array(raw.length);
               for (let row = 0; row < raw.length; row++) {
-                values[row] = raw[row]?.[dataCol];
+                values[row] = accessor ? accessor.getValue(row, dataCol) : raw[row]?.[dataCol];
               }
               return values;
             },

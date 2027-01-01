@@ -139,6 +139,7 @@ export interface ChipRendererOptions {
  * ```
  */
 export class ChipRenderer implements CellRenderer {
+  readonly cacheable = false;
   private options: Required<
     Pick<
       ChipRendererOptions,

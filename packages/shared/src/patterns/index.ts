@@ -28,7 +28,9 @@ export { Mediator, MediatedComponent, EventMediator } from './mediator';
 export type { IMediator } from './mediator';
 
 // Object Pool Pattern
-export { ObjectPool, KeyedObjectPool } from './object-pool';
+export { ObjectPool } from './object-pool';
+export { KeyedObjectPool } from './keyed-object-pool';
+export { PoolStatsTracker } from './pool-stats';
 export type { IObjectPool, ObjectPoolOptions, ObjectPoolStats } from './object-pool';
 
 // Operation Mode Pattern

@@ -1,19 +1,33 @@
-import {
-  Component,
-  input,
-  contentChild,
-} from '@angular/core';
-import type { ColumnDef, CellOverflowConfig } from '@zengrid/core';
+import { ChangeDetectionStrategy, Component, TemplateRef, contentChild, input } from '@angular/core';
+import type {
+  CellEditor,
+  CellOverflowConfig,
+  CellRenderer,
+  ColumnDef,
+  HeaderRenderer,
+} from '@zengrid/core';
 import { ZenCellTemplateDirective } from '../directives/zen-cell-template.directive';
 import { ZenEditorTemplateDirective } from '../directives/zen-editor-template.directive';
 import { ZenHeaderTemplateDirective } from '../directives/zen-header-template.directive';
 import type { TemplateBridgeService } from '../services/template-bridge.service';
-import type { RendererInput, EditorInput } from '../types';
+import type { EditorInput, HeaderRendererInput, RendererInput } from '../types';
+import {
+  isCellEditorClass,
+  isCellEditorInstance,
+  isCellRendererInstance,
+  isHeaderRendererInstance,
+} from './zen-column-guards';
+
+export interface HeaderRendererRegistration {
+  name: string;
+  renderer: HeaderRenderer;
+}
 
 @Component({
   selector: 'zen-column',
   standalone: true,
   template: `<ng-content></ng-content>`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ZenColumnComponent {
   readonly field = input.required<string>();
@@ -21,10 +35,13 @@ export class ZenColumnComponent {
   readonly width = input<number | undefined>(undefined);
   readonly align = input<'left' | 'center' | 'right' | undefined>(undefined);
   readonly renderer = input<RendererInput | undefined>(undefined);
+  readonly headerRenderer = input<HeaderRendererInput | undefined>(undefined);
   readonly sortable = input<boolean | undefined>(undefined);
   readonly editable = input<boolean | undefined>(undefined);
   readonly editor = input<EditorInput | undefined>(undefined);
   readonly editorOptions = input<any>(undefined);
+  readonly editorPopup = input<boolean | undefined>(undefined);
+  readonly editorPopupPosition = input<'over' | 'under' | undefined>(undefined);
   readonly filterable = input<boolean | undefined>(undefined);
   readonly resizable = input<boolean | undefined>(undefined);
   readonly reorderable = input<boolean | undefined>(undefined);
@@ -32,77 +49,150 @@ export class ZenColumnComponent {
   readonly maxWidth = input<number | undefined>(undefined);
   readonly overflow = input<CellOverflowConfig | undefined>(undefined);
   readonly autoHeight = input<boolean | undefined>(undefined);
+  readonly sourceIndex = input<ColumnDef['sourceIndex']>(undefined);
+  readonly valueGetter = input<ColumnDef['valueGetter']>(undefined);
   readonly id = input<string | undefined>(undefined);
 
   readonly cellTemplate = contentChild(ZenCellTemplateDirective);
   readonly editorTemplate = contentChild(ZenEditorTemplateDirective);
   readonly headerTemplate = contentChild(ZenHeaderTemplateDirective);
 
+  private rendererCacheKey: unknown = undefined;
+  private cachedRenderer: string | CellRenderer | undefined = undefined;
+  private editorCacheKey: unknown = undefined;
+  private cachedEditor: string | CellEditor | (new () => CellEditor) | undefined = undefined;
+  private headerCacheKey: unknown = undefined;
+  private cachedHeaderReg: HeaderRendererRegistration | undefined = undefined;
+
+  getHeaderRendererRegistration(bridge: TemplateBridgeService): HeaderRendererRegistration | undefined {
+    const hdrTpl = this.headerTemplate();
+    const hdrInput = this.headerRenderer();
+    const colKey = this.id() ?? this.field();
+    const name = `zen-header-${colKey}`;
+
+    if (hdrTpl) {
+      if (this.headerCacheKey !== hdrTpl.templateRef || this.cachedHeaderReg?.name !== name) {
+        this.headerCacheKey = hdrTpl.templateRef;
+        this.cachedHeaderReg = { name, renderer: bridge.createHeaderTemplateRenderer(hdrTpl.templateRef) };
+      }
+      return this.cachedHeaderReg;
+    }
+
+    if (hdrInput !== undefined && typeof hdrInput !== 'string') {
+      if (isHeaderRendererInstance(hdrInput)) {
+        return { name, renderer: hdrInput };
+      }
+      if (this.headerCacheKey !== hdrInput || this.cachedHeaderReg?.name !== name) {
+        this.headerCacheKey = hdrInput;
+        this.cachedHeaderReg = {
+          name,
+          renderer:
+            hdrInput instanceof TemplateRef
+              ? bridge.createHeaderTemplateRenderer(hdrInput)
+              : bridge.createHeaderComponentRenderer(hdrInput),
+        };
+      }
+      return this.cachedHeaderReg;
+    }
+
+    return undefined;
+  }
+
   toColumnDef(bridge: TemplateBridgeService): ColumnDef {
+    const headerReg = this.getHeaderRendererRegistration(bridge);
+    const hdrInput = this.headerRenderer();
     const def: ColumnDef = {
       field: this.field(),
-      header: this.header(),
+      header: headerReg
+        ? { text: this.header(), type: 'custom', renderer: headerReg.name }
+        : typeof hdrInput === 'string'
+          ? { text: this.header(), type: 'custom', renderer: hdrInput }
+          : this.header(),
     };
 
-    const colId = this.id();
-    const w = this.width();
-    const alignment = this.align();
-    const sort = this.sortable();
-    const edit = this.editable();
-    const edOpts = this.editorOptions();
-    const filter = this.filterable();
-    const resize = this.resizable();
-    const reorder = this.reorderable();
-    const minW = this.minWidth();
-    const maxW = this.maxWidth();
-    const ov = this.overflow();
-    const autoH = this.autoHeight();
+    const assign = <K extends keyof ColumnDef>(key: K, val: ColumnDef[K] | undefined) => {
+      if (val !== undefined) def[key] = val;
+    };
 
-    if (colId !== undefined) def.id = colId;
-    if (w !== undefined) def.width = w;
-    if (alignment !== undefined) def.align = alignment;
-    if (sort !== undefined) def.sortable = sort;
-    if (edit !== undefined) def.editable = edit;
-    if (edOpts !== undefined) def.editorOptions = edOpts;
-    if (filter !== undefined) def.filterable = filter;
-    if (resize !== undefined) def.resizable = resize;
-    if (reorder !== undefined) def.reorderable = reorder;
-    if (minW !== undefined) def.minWidth = minW;
-    if (maxW !== undefined) def.maxWidth = maxW;
-    if (ov !== undefined) def.overflow = ov;
-    if (autoH !== undefined) def.autoHeight = autoH;
+    assign('id', this.id());
+    assign('sourceIndex', this.sourceIndex());
+    assign('valueGetter', this.valueGetter());
+    assign('width', this.width());
+    assign('align', this.align());
+    assign('sortable', this.sortable());
+    assign('editable', this.editable());
+    assign('editorOptions', this.editorOptions());
+    assign('editorPopup', this.editorPopup());
+    assign('editorPopupPosition', this.editorPopupPosition());
+    assign('filterable', this.filterable());
+    assign('resizable', this.resizable());
+    assign('reorderable', this.reorderable());
+    assign('minWidth', this.minWidth());
+    assign('maxWidth', this.maxWidth());
+    assign('overflow', this.overflow());
+    assign('autoHeight', this.autoHeight());
 
-    // Resolve renderer: template > component/renderer input > none
     const cellTpl = this.cellTemplate();
     const rendererInput = this.renderer();
     if (cellTpl) {
-      def.renderer = bridge.createTemplateRenderer(cellTpl.templateRef);
+      def.renderer = this.memoizeRenderer(cellTpl.templateRef, () =>
+        bridge.createTemplateRenderer(cellTpl.templateRef),
+      );
     } else if (rendererInput !== undefined) {
-      if (typeof rendererInput === 'string') {
+      if (typeof rendererInput === 'string' || isCellRendererInstance(rendererInput)) {
         def.renderer = rendererInput;
-      } else if ('render' in rendererInput && typeof rendererInput.render === 'function') {
-        def.renderer = rendererInput as any;
+      } else if (rendererInput instanceof TemplateRef) {
+        def.renderer = this.memoizeRenderer(rendererInput, () =>
+          bridge.createTemplateRenderer(rendererInput),
+        );
       } else {
-        // It's a Component type
-        def.renderer = bridge.createComponentRenderer(rendererInput as any);
+        def.renderer = this.memoizeRenderer(rendererInput, () =>
+          bridge.createComponentRenderer(rendererInput),
+        );
       }
     }
 
-    // Resolve editor: template > component/editor input > none
     const edTpl = this.editorTemplate();
     const editorInput = this.editor();
     if (edTpl) {
-      def.editor = bridge.createTemplateEditor(edTpl.templateRef);
+      def.editor = this.memoizeEditor(edTpl.templateRef, () =>
+        bridge.createTemplateEditor(edTpl.templateRef),
+      );
     } else if (editorInput !== undefined) {
-      if (typeof editorInput === 'string') {
+      if (typeof editorInput === 'string' || isCellEditorInstance(editorInput)) {
         def.editor = editorInput;
-      } else if ('init' in editorInput && typeof editorInput.init === 'function') {
-        def.editor = editorInput as any;
+      } else if (editorInput instanceof TemplateRef) {
+        def.editor = this.memoizeEditor(editorInput, () =>
+          bridge.createTemplateEditor(editorInput),
+        );
+      } else if (isCellEditorClass(editorInput)) {
+        def.editor = editorInput;
       } else {
-        def.editor = bridge.createComponentEditor(editorInput as any);
+        def.editor = this.memoizeEditor(editorInput, () =>
+          bridge.createComponentEditor(editorInput),
+        );
       }
     }
 
     return def;
+  }
+
+  private memoizeRenderer(key: unknown, create: () => CellRenderer): string | CellRenderer {
+    if (this.rendererCacheKey !== key || this.cachedRenderer === undefined) {
+      this.rendererCacheKey = key;
+      this.cachedRenderer = create();
+    }
+    return this.cachedRenderer;
+  }
+
+  private memoizeEditor(
+    key: unknown,
+    create: () => CellEditor,
+  ): string | CellEditor | (new () => CellEditor) {
+    if (this.editorCacheKey !== key || this.cachedEditor === undefined) {
+      this.editorCacheKey = key;
+      this.cachedEditor = create();
+    }
+    return this.cachedEditor;
   }
 }

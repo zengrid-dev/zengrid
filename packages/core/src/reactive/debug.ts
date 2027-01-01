@@ -1,132 +1,169 @@
 import { RingBuffer } from '@zengrid/shared';
 import type { DebugEvent } from './types';
-import { signalRegistry, computedRegistry } from './tracking';
+import { defaultTrackingScope, type TrackingScope } from './tracking';
 
-export const IS_DEV = typeof globalThis !== 'undefined' &&
-  typeof (globalThis as any).process !== 'undefined' &&
-  (globalThis as any).process.env?.['NODE_ENV'] !== 'production';
+export const IS_DEV =
+  typeof globalThis !== 'undefined' &&
+  typeof (globalThis as { process?: { env?: Record<string, string | undefined> } }).process !==
+    'undefined' &&
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[
+    'NODE_ENV'
+  ] !== 'production';
 
 const EVENT_LOG_CAPACITY = 1000;
-const eventLog = new RingBuffer<DebugEvent>(EVENT_LOG_CAPACITY);
 
-let traceCounter = 0;
-let currentTraceId = 0;
+export class DebugScope {
+  private readonly eventLog = new RingBuffer<DebugEvent>(EVENT_LOG_CAPACITY);
+  private traceCounter = 0;
+  private currentTraceId = 0;
+  private currentParentAction: string | undefined;
+  private readonly pluginTimings = new Map<string, number>();
 
-export function nextTraceId(): number {
-  return ++traceCounter;
-}
+  constructor(private readonly tracking?: TrackingScope) {}
 
-export function setCurrentTraceId(id: number): void {
-  currentTraceId = id;
-}
-
-export function getCurrentTraceId(): number {
-  return currentTraceId;
-}
-
-export function clearCurrentTraceId(): void {
-  currentTraceId = 0;
-}
-
-export function recordSignalWrite(name: string, oldValue: unknown, newValue: unknown): void {
-  if (!IS_DEV) return;
-  eventLog.push({
-    traceId: currentTraceId,
-    timestamp: Date.now(),
-    type: 'signal-write',
-    name,
-    oldValue,
-    newValue,
-  });
-}
-
-export function recordComputedRun(name: string, value: unknown, trigger?: string): void {
-  if (!IS_DEV) return;
-  eventLog.push({
-    traceId: currentTraceId,
-    timestamp: Date.now(),
-    type: 'computed-run',
-    name,
-    newValue: value,
-    trigger,
-  });
-}
-
-export function recordEffectRun(name: string): void {
-  if (!IS_DEV) return;
-  eventLog.push({
-    traceId: currentTraceId,
-    timestamp: Date.now(),
-    type: 'effect-run',
-    name,
-  });
-}
-
-let currentParentAction: string | undefined;
-
-export function setCurrentParentAction(name: string | undefined): void {
-  currentParentAction = name;
-}
-
-export function getCurrentParentAction(): string | undefined {
-  return currentParentAction;
-}
-
-export function recordActionExec(name: string, args: unknown[]): void {
-  if (!IS_DEV) return;
-  eventLog.push({
-    traceId: currentTraceId,
-    timestamp: Date.now(),
-    type: 'action-exec',
-    name,
-    newValue: args,
-    parentAction: currentParentAction,
-  });
-}
-
-export function getEventLog(): DebugEvent[] {
-  return eventLog.toArray();
-}
-
-export function getEventsByTrace(traceId: number): DebugEvent[] {
-  return eventLog.toArray().filter((e) => e.traceId === traceId);
-}
-
-export function clearEventLog(): void {
-  eventLog.clear();
-}
-
-export function debugGraph(): Record<string, string[]> {
-  const graph: Record<string, string[]> = {};
-
-  for (const [name] of signalRegistry) {
-    graph[name] = [];
+  nextTraceId(): number {
+    return ++this.traceCounter;
   }
 
-  for (const [name] of computedRegistry) {
-    // We can't introspect preact's dependency graph directly,
-    // but we record the computed exists and consumers can use the event log
-    if (!graph[name]) {
+  setCurrentTraceId(id: number): void {
+    this.currentTraceId = id;
+  }
+
+  getCurrentTraceId(): number {
+    return this.currentTraceId;
+  }
+
+  clearCurrentTraceId(): void {
+    this.currentTraceId = 0;
+  }
+
+  recordSignalWrite(name: string, oldValue: unknown, newValue: unknown): void {
+    if (!IS_DEV) return;
+    this.eventLog.push({
+      traceId: this.currentTraceId,
+      timestamp: Date.now(),
+      type: 'signal-write',
+      name,
+      oldValue,
+      newValue,
+    });
+  }
+
+  recordComputedRun(name: string, value: unknown, trigger?: string): void {
+    if (!IS_DEV) return;
+    this.eventLog.push({
+      traceId: this.currentTraceId,
+      timestamp: Date.now(),
+      type: 'computed-run',
+      name,
+      newValue: value,
+      trigger,
+    });
+  }
+
+  recordEffectRun(name: string): void {
+    if (!IS_DEV) return;
+    this.eventLog.push({
+      traceId: this.currentTraceId,
+      timestamp: Date.now(),
+      type: 'effect-run',
+      name,
+    });
+  }
+
+  setCurrentParentAction(name: string | undefined): void {
+    this.currentParentAction = name;
+  }
+
+  getCurrentParentAction(): string | undefined {
+    return this.currentParentAction;
+  }
+
+  recordActionExec(name: string, args: unknown[]): void {
+    if (!IS_DEV) return;
+    this.eventLog.push({
+      traceId: this.currentTraceId,
+      timestamp: Date.now(),
+      type: 'action-exec',
+      name,
+      newValue: args,
+      parentAction: this.currentParentAction,
+    });
+  }
+
+  getEventLog(): DebugEvent[] {
+    return this.eventLog.toArray();
+  }
+
+  getEventsByTrace(traceId: number): DebugEvent[] {
+    return this.eventLog.toArray().filter((e) => e.traceId === traceId);
+  }
+
+  clearEventLog(): void {
+    this.eventLog.clear();
+  }
+
+  debugGraph(tracking?: TrackingScope): Record<string, string[]> {
+    const scope = tracking ?? this.tracking;
+    const graph: Record<string, string[]> = {};
+    if (!scope) return graph;
+
+    for (const [name] of scope.signalRegistry) {
       graph[name] = [];
     }
+
+    for (const [name] of scope.computedRegistry) {
+      if (!graph[name]) {
+        graph[name] = [];
+      }
+    }
+
+    return graph;
   }
 
-  return graph;
+  recordPluginTiming(name: string, duration: number): void {
+    this.pluginTimings.set(name, duration);
+  }
+
+  getPluginTimings(): Map<string, number> {
+    return new Map(this.pluginTimings);
+  }
+
+  reset(): void {
+    this.eventLog.clear();
+    this.traceCounter = 0;
+    this.currentTraceId = 0;
+    this.currentParentAction = undefined;
+    this.pluginTimings.clear();
+  }
 }
 
-const pluginTimings = new Map<string, number>();
-
-export function recordPluginTiming(name: string, duration: number): void {
-  pluginTimings.set(name, duration);
+export function createDebugScope(tracking?: TrackingScope): DebugScope {
+  return new DebugScope(tracking);
 }
 
-export function getPluginTimings(): Map<string, number> {
-  return new Map(pluginTimings);
-}
+export const defaultDebugScope = new DebugScope(defaultTrackingScope);
 
-export function resetDebug(): void {
-  eventLog.clear();
-  traceCounter = 0;
-  currentTraceId = 0;
-  pluginTimings.clear();
-}
+// --- Legacy default-scope exports ---
+export const nextTraceId = () => defaultDebugScope.nextTraceId();
+export const setCurrentTraceId = (id: number) => defaultDebugScope.setCurrentTraceId(id);
+export const getCurrentTraceId = () => defaultDebugScope.getCurrentTraceId();
+export const clearCurrentTraceId = () => defaultDebugScope.clearCurrentTraceId();
+export const recordSignalWrite = (name: string, oldValue: unknown, newValue: unknown) =>
+  defaultDebugScope.recordSignalWrite(name, oldValue, newValue);
+export const recordComputedRun = (name: string, value: unknown, trigger?: string) =>
+  defaultDebugScope.recordComputedRun(name, value, trigger);
+export const recordEffectRun = (name: string) => defaultDebugScope.recordEffectRun(name);
+export const setCurrentParentAction = (name: string | undefined) =>
+  defaultDebugScope.setCurrentParentAction(name);
+export const getCurrentParentAction = () => defaultDebugScope.getCurrentParentAction();
+export const recordActionExec = (name: string, args: unknown[]) =>
+  defaultDebugScope.recordActionExec(name, args);
+export const getEventLog = () => defaultDebugScope.getEventLog();
+export const getEventsByTrace = (traceId: number) => defaultDebugScope.getEventsByTrace(traceId);
+export const clearEventLog = () => defaultDebugScope.clearEventLog();
+export const debugGraph = (tracking?: TrackingScope) => defaultDebugScope.debugGraph(tracking);
+export const recordPluginTiming = (name: string, duration: number) =>
+  defaultDebugScope.recordPluginTiming(name, duration);
+export const getPluginTimings = () => defaultDebugScope.getPluginTimings();
+export const resetDebug = () => defaultDebugScope.reset();

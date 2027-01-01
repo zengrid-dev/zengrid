@@ -1,6 +1,8 @@
 // Components
 export { ZenGridComponent } from './lib/components/zen-grid.component';
 export { ZenColumnComponent } from './lib/components/zen-column.component';
+export type { HeaderRendererRegistration } from './lib/components/zen-column.component';
+export type { GridDataStatus, ZenGridReactiveSignals } from './lib/components/zen-grid-signals';
 
 // Directives
 export { ZenCellTemplateDirective } from './lib/directives/zen-cell-template.directive';
@@ -10,14 +12,20 @@ export { ZenGridValueAccessorDirective } from './lib/directives/zen-grid-value-a
 
 // Services
 export { TemplateBridgeService } from './lib/services/template-bridge.service';
+export type { TemplateBridgePoolStats } from './lib/services/template-bridge-pool';
 export { ZEN_GRID_CONFIG, provideZenGrid } from './lib/services/zen-grid-config.token';
 
 // Angular Plugins
 export { AngularPluginWrapper, createAngularPlugin } from './lib/plugins/angular-plugin-wrapper';
 
 // Utils
-export { EVENT_MAP } from './lib/utils/event-map';
+export { EVENT_MAP, HIGH_FREQUENCY_EVENTS } from './lib/utils/event-map';
 export { bridgeStoreSignal } from './lib/utils/signal-bridge';
+export type { SignalBridgeOptions } from './lib/utils/signal-bridge';
+export { isBrowser } from './lib/utils/ssr-guard';
+
+// Core Entry Point
+export { Zengrid } from '@zengrid/core';
 
 // Angular-specific Types
 export type {
@@ -37,6 +45,7 @@ export type {
   CellRange,
   CellPosition,
   ColumnDef,
+  ValueGetterParams,
   GridOptions,
   GridState,
   GridStateSnapshot,
@@ -66,6 +75,8 @@ export type {
   CellRenderer,
   CellEditor,
   HeaderRenderer,
+  ValidationResult,
+  GridEngineSignals,
 } from './lib/types';
 
 // ─── Re-export Core Renderers ───────────────────────────────────────────────
@@ -386,4 +397,7 @@ export type {
   ScrollApi,
   StateApi,
   ExportApi,
+  EditingApi,
+  SelectionApi,
+  UndoRedoApi,
 } from '@zengrid/core';

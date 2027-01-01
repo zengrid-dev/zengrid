@@ -15,9 +15,7 @@
  * Performance Target: Sort 100K rows × 3 columns in < 200ms
  */
 
-// NOTE: In production, this would import from @zengrid/shared
-// For now, we'll use a simplified timsortIndices implementation
-// import { timsortIndices } from '@zengrid/shared';
+import { timsortIndices } from '@zengrid/shared';
 
 import {
   SortColumn,
@@ -27,23 +25,6 @@ import {
   SortDirection,
   Comparators,
 } from './types';
-
-/**
- * Simplified timsortIndices for demo purposes
- * In production, this comes from @zengrid/shared
- *
- * Returns an array of indices that would sort the input array
- * using the provided comparator function
- */
-function timsortIndices<T>(data: T[], comparator: ComparatorFn<T>): number[] {
-  // Create array of indices
-  const indices = Array.from({ length: data.length }, (_, i) => i);
-
-  // Sort indices using the comparator applied to data elements
-  indices.sort((i, j) => comparator(data[i], data[j]));
-
-  return indices;
-}
 
 /**
  * Multi-column sorter for ZenGrid
@@ -106,8 +87,9 @@ export class MultiColumnSorter {
     // Create the multi-column comparator
     const comparator = this.createMultiColumnComparator(sortColumns);
 
-    // Use timsort to get sorted indices
-    return timsortIndices(data, comparator);
+    // Use shared stable timsortIndices to get sorted indices
+    const indices = Array.from({ length: data.length }, (_, i) => i);
+    return timsortIndices(indices, (i) => data[i], comparator);
   }
 
   /**
@@ -164,6 +146,16 @@ export class MultiColumnSorter {
         // Get values for this column
         const aValue = this.getFieldValue(a, col.field);
         const bValue = this.getFieldValue(b, col.field);
+
+        // When using the default comparator, keep nulls/undefined last regardless of direction
+        if (!col.comparator) {
+          const isNullA = aValue === null || aValue === undefined;
+          const isNullB = bValue === null || bValue === undefined;
+          if (isNullA || isNullB) {
+            if (isNullA && isNullB) continue;
+            return isNullA ? 1 : -1;
+          }
+        }
 
         // Get comparator (custom or auto-detect)
         const comparator = col.comparator ?? Comparators.auto;

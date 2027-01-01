@@ -3,20 +3,29 @@ import type { DropdownOption } from './dropdown-types';
 import { deepEqual } from '../renderer-utils';
 import { DropdownState, globalOpenDropdownMenus } from './dropdown-state';
 import { DropdownNavigation } from './dropdown-navigation';
-import { updateTriggerDisplay } from './dropdown-dom';
+import { dropdownOptionValues, updateTriggerDisplay } from './dropdown-dom';
 
 /**
  * Manages event handlers for dropdown
  */
 export class DropdownEventManager {
   private eventHandlers: Map<HTMLElement, Map<string, EventListener>>;
+  private currentParams: WeakMap<HTMLElement, RenderParams>;
   private state: DropdownState;
   private navigation: DropdownNavigation;
 
   constructor(state: DropdownState, navigation: DropdownNavigation) {
     this.eventHandlers = new Map();
+    this.currentParams = new WeakMap();
     this.state = state;
     this.navigation = navigation;
+  }
+
+  /**
+   * Refresh the RenderParams bound to a recycled dropdown container.
+   */
+  updateParams(container: HTMLElement, params: RenderParams): void {
+    this.currentParams.set(container, params);
   }
 
   /**
@@ -30,12 +39,15 @@ export class DropdownEventManager {
     options: {
       searchable: boolean;
       multiSelect: boolean;
+      multiSelectDisplay: 'tags' | 'count' | 'list';
+      placeholder: string;
       caseSensitiveSearch: boolean;
       onChange?: (value: any | any[], params: RenderParams) => void;
     },
     dropdownOptions: DropdownOption[]
   ): void {
     const handlers = new Map<string, EventListener>();
+    this.currentParams.set(container, params);
 
     const clickHandler = (e: Event) => {
       e.stopPropagation();
@@ -48,21 +60,18 @@ export class DropdownEventManager {
       const target = e.target as HTMLElement;
       const optionEl = target.closest('.zg-dropdown-option') as HTMLElement;
 
-      if (optionEl && !optionEl.classList.contains('disabled')) {
+      if (optionEl && !optionEl.classList.contains('disabled') && dropdownOptionValues.has(optionEl)) {
         e.stopPropagation();
-        const valueStr = optionEl.dataset['value'];
-        if (valueStr) {
-          const value = JSON.parse(valueStr);
-          this.handleOptionSelect(
-            value,
-            params,
-            container,
-            menu,
-            options.multiSelect,
-            options.onChange,
-            dropdownOptions
-          );
-        }
+        const value = dropdownOptionValues.get(optionEl);
+        const activeParams = this.currentParams.get(container) ?? params;
+        this.handleOptionSelect(
+          value,
+          activeParams,
+          container,
+          menu,
+          options,
+          dropdownOptions
+        );
       }
     };
     menu.addEventListener('click', optionClickHandler);
@@ -126,6 +135,7 @@ export class DropdownEventManager {
 
       this.eventHandlers.delete(container);
     }
+    this.currentParams.delete(container);
   }
 
   /**
@@ -171,13 +181,18 @@ export class DropdownEventManager {
     params: RenderParams,
     container: HTMLElement,
     menu: HTMLElement,
-    multiSelect: boolean,
-    onChange: ((value: any | any[], params: RenderParams) => void) | undefined,
+    options: {
+      searchable: boolean;
+      multiSelect: boolean;
+      multiSelectDisplay: 'tags' | 'count' | 'list';
+      placeholder: string;
+      onChange?: (value: any | any[], params: RenderParams) => void;
+    },
     dropdownOptions: DropdownOption[]
   ): void {
     let newValue: any;
 
-    if (multiSelect) {
+    if (options.multiSelect) {
       const currentValues = this.state.normalizeValue(params.value);
       const index = currentValues.findIndex((v) => deepEqual(v, value));
 
@@ -191,7 +206,7 @@ export class DropdownEventManager {
       this.state.updateSelectedStates(menu, currentValues);
     } else {
       newValue = value;
-      this.closeDropdown(menu, container, false);
+      this.closeDropdown(menu, container, options.searchable);
     }
 
     const trigger = container.querySelector('.zg-dropdown-trigger') as HTMLElement;
@@ -199,16 +214,16 @@ export class DropdownEventManager {
       const displayText = this.state.getDisplayText(
         newValue,
         dropdownOptions,
-        multiSelect,
-        'count',
-        'Select...'
+        options.multiSelect,
+        options.multiSelectDisplay,
+        options.placeholder
       );
       updateTriggerDisplay(trigger, displayText);
     }
 
-    if (onChange) {
+    if (options.onChange) {
       try {
-        onChange(newValue, params);
+        options.onChange(newValue, params);
       } catch (error) {
         console.error('DropdownRenderer: Error in onChange handler:', error);
       }

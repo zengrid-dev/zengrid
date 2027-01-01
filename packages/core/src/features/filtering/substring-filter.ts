@@ -102,14 +102,16 @@ export class SubstringFilter {
     // Find all positions where substring occurs
     const positions = suffixArray.search(substring);
 
-    // Convert positions to row indices
+    // Convert positions to row indices, rejecting any match that crosses a row boundary.
     const matchedRows = new Set<number>();
 
     for (const pos of positions) {
-      // Find which row this position belongs to
       const rowIdx = this.findRowIndex(pos, positionMap.rowStarts);
       if (rowIdx !== -1) {
-        matchedRows.add(rowIdx);
+        const rowEnd = positionMap.rowStarts[rowIdx] + positionMap.values[rowIdx].length;
+        if (pos >= positionMap.rowStarts[rowIdx] && pos + substring.length <= rowEnd) {
+          matchedRows.add(rowIdx);
+        }
       }
     }
 
@@ -124,8 +126,7 @@ export class SubstringFilter {
    * @returns true if at least one row contains the substring
    */
   contains(col: number, substring: string): boolean {
-    const suffixArray = this.columnIndexes.get(col);
-    return suffixArray?.contains(substring) ?? false;
+    return this.filterBySubstring(col, substring).length > 0;
   }
 
   /**

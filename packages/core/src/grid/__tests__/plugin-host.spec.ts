@@ -220,11 +220,58 @@ describe('PluginHost', () => {
   });
 
   describe('plugin timing', () => {
-    it('records setup duration via getPluginTimings', () => {
+    it('records setup duration via getPluginTimings on per-store debug scope without global leak', () => {
       host.use(makePlugin({ name: 'core' }));
-      const timings = getPluginTimings();
-      expect(timings.has('core')).toBe(true);
-      expect(typeof timings.get('core')).toBe('number');
+
+      const hostTimings = host.getPluginTimings();
+      expect(hostTimings.has('core')).toBe(true);
+      expect(typeof hostTimings.get('core')).toBe('number');
+      expect(store.debug.getPluginTimings().get('core')).toBe(hostTimings.get('core'));
+      // Global default debug scope must remain empty (no retained global state)
+      expect(getPluginTimings().size).toBe(0);
+    });
+
+    it('isolates plugin timings across simultaneous PluginHost instances', () => {
+      const storeB = new GridStoreImpl();
+      const apiB = new GridApiImpl(storeB, new EventEmitter());
+      const hostB = new PluginHost(storeB, apiB);
+
+      host.use(makePlugin({ name: 'only-a' }));
+      hostB.use(makePlugin({ name: 'only-b' }));
+
+      expect(host.getPluginTimings().has('only-a')).toBe(true);
+      expect(host.getPluginTimings().has('only-b')).toBe(false);
+      expect(hostB.getPluginTimings().has('only-b')).toBe(true);
+      expect(hostB.getPluginTimings().has('only-a')).toBe(false);
+      expect(getPluginTimings().size).toBe(0);
+
+      host.destroy();
+      hostB.destroy();
+    });
+
+    it('preserves compatibility fallback to default debug scope when store lacks debug', () => {
+      const plainStore: GridStore = {
+        extend: () => {},
+        computed: () => {},
+        effect: () => {},
+        asyncComputed: () => {},
+        get: () => undefined,
+        set: () => {},
+        getUnphased: () => undefined,
+        getRow: () => undefined,
+        exec: () => undefined,
+        action: () => {},
+        hasAction: () => false,
+        addDisposable: () => {},
+        disposePlugin: () => {},
+        disposeAll: () => {},
+        debugGraph: () => ({}),
+      };
+      const plainHost = new PluginHost(plainStore, api);
+      plainHost.use(makePlugin({ name: 'legacy-store-plugin' }));
+
+      expect(plainHost.getPluginTimings().has('legacy-store-plugin')).toBe(true);
+      expect(getPluginTimings().has('legacy-store-plugin')).toBe(true);
     });
   });
 });

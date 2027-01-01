@@ -67,6 +67,13 @@ export interface VirtualScrollerOptions {
    * @default 5
    */
   overscanCols?: number;
+
+  /**
+   * Maximum DOM scroll height in pixels before linear compression activates.
+   * Defaults to 16_000_000 (safely below Firefox ~17.8M px and Chrome ~33.5M px limits).
+   * @default 16_000_000
+   */
+  maxScrollHeight?: number;
 }
 
 /**
@@ -145,10 +152,35 @@ export interface VirtualScroller {
   getColWidth(col: number): number;
 
   /**
-   * Get the total height of all rows
+   * Get the total height of all rows (virtual, uncompressed)
    * @returns Total height in pixels
    */
   getTotalHeight(): number;
+
+  /**
+   * Get the DOM scroll height (compressed to maxScrollHeight when needed)
+   */
+  getScrollHeight(): number;
+
+  /**
+   * Whether vertical scroll height compression is currently active
+   */
+  isCompressed(): boolean;
+
+  /**
+   * Current compression ratio (<= 1 when compressed, 1 otherwise)
+   */
+  getCompressionRatio(): number;
+
+  /**
+   * Convert a DOM scrollTop value to virtual offset in pixels
+   */
+  scrollOffsetToVirtualOffset(scrollOffset: number): number;
+
+  /**
+   * Convert a virtual offset in pixels to DOM scrollTop value
+   */
+  virtualOffsetToScrollOffset(virtualOffset: number): number;
 
   /**
    * Get the total width of all columns

@@ -87,7 +87,7 @@ export type FilterComponentFactory = (ctx: FilterComponentContext) => FilterComp
  * sibling fields, so a column can derive its value from the rest of the row.
  */
 export interface ValueGetterParams {
-  /** Display row index. */
+  /** Source row index. */
   row: number;
   /** This column's field. */
   field: string;
@@ -102,7 +102,7 @@ export interface ValueGetterParams {
  * editor produced (usually the typed string) into the value your data holds.
  */
 export interface ValueParserParams {
-  /** Display row index. */
+  /** Source row index. */
   row: number;
   /** This column's field. */
   field: string;
@@ -119,7 +119,7 @@ export interface ValueParserParams {
  * write sibling columns, so a column can own how (and where) an edit is saved.
  */
 export interface ValueSetterParams {
-  /** Display row index. */
+  /** Source row index. */
   row: number;
   /** This column's field. */
   field: string;
@@ -143,9 +143,9 @@ export interface CellValidatorParams {
   value: unknown;
   /** The cell's value before the edit. */
   oldValue: unknown;
-  /** Display row index. */
+  /** Source row index. */
   row: number;
-  /** Display column index. */
+  /** Source column index. */
   col: number;
   /** This column's field. */
   field?: string;
@@ -167,13 +167,11 @@ export type CellValidator = (params: CellValidatorParams) => CellValidatorResult
  * Column definition
  */
 export interface ColumnDef {
+  /** Array slot, independent of visible order. Use null for a getter without a stored slot. */
+  sourceIndex?: number | null;
   id?: string; // Unique identifier for the column (auto-generated if not provided)
   field: string;
-  /**
-   * Header configuration
-   * - string: Simple text header (backward compatible)
-   * - HeaderConfig: Full configuration object
-   */
+  /** Header text or full header configuration. */
   header: string | HeaderConfig;
   width?: number;
   /**
@@ -254,10 +252,9 @@ export interface ColumnDef {
   pinned?: 'left' | 'right' | null;
 
   /**
-   * Derive this column's displayed value from the row instead of reading it
-   * positionally from the data — e.g. a `total` from `price × quantity`. When set,
-   * the grid calls this instead of the positional lookup. Declarative hook only;
-   * `@zengrid/enterprise`'s `calculatedColumn()` builds a license-gated one.
+   * Derive a value from the row. If the first array row contains only stored fields
+   * and no sourceIndex is specified, getters take no slots. Full-width rows retain
+   * positional storage. Use sourceIndex for mixed layouts or sparse rows.
    */
   valueGetter?: (params: ValueGetterParams) => unknown;
 

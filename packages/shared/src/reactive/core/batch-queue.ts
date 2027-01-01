@@ -27,7 +27,9 @@ export class BatchQueue<T> {
    * Add multiple items to queue
    */
   addMany(items: T[]): void {
-    this.queue.push(...items);
+    for (let i = 0; i < items.length; i++) {
+      this.queue.push(items[i]);
+    }
   }
 
   /**

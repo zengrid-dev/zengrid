@@ -260,6 +260,16 @@ export class LocaleManager {
    * @param config - Locale configuration
    */
   static registerLocale(config: LocaleConfig): void {
+    if (
+      !config ||
+      typeof config.code !== 'string' ||
+      config.code.length === 0 ||
+      config.code === '__proto__' ||
+      config.code === 'constructor' ||
+      config.code === 'prototype'
+    ) {
+      throw new Error(`Invalid locale code: "${String(config?.code)}"`);
+    }
     LOCALES[config.code] = config;
   }
 
