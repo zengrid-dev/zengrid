@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { root, order, versions, validate } from './versions.mjs';
+import { root, order, versions, manifests, validate } from './versions.mjs';
 
 validate();
 const out = join(root, 'dist/release');
@@ -20,6 +20,7 @@ for (const name of order) {
   assert.equal(manifest.version, versions[name]);
   assert.equal(manifest.name, '@zengrid/' + name);
   assert.ok(!manifest.private);
+  assert.deepEqual(manifest.repository, manifests[name].repository);
   const entries = tar('-tf', archive).split('\n');
   const check = (value) => {
     if (typeof value === 'object') return Object.values(value).forEach(check);

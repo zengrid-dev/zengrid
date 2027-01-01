@@ -22,6 +22,8 @@ export function validate() {
     assert.equal(pkg.name, '@zengrid/' + p);
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
     assert.equal(pkg.publishConfig.access, 'public');
+    assert.equal(pkg.repository?.url, 'https://github.com/zengrid-dev/zengrid.git');
+    assert.equal(pkg.repository.directory, 'packages/' + p);
     for (const key of Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies })) {
       if (key.startsWith('@zengrid/')) assert.ok(order.includes(key.slice(9)), key);
     }

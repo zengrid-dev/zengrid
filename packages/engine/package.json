@@ -31,6 +31,11 @@
   ],
   "author": "ZenGrid Team",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zengrid-dev/zengrid.git",
+    "directory": "packages/engine"
+  },
   "dependencies": {
     "@preact/signals-core": "^1.13.0",
     "@zengrid/shared": "workspace:*"

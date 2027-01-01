@@ -56,14 +56,23 @@ stays pinned until publication. Keep the preview separate from dated releases.
 
 ## Protect publication
 
-Configure the GitHub environment `commercial-certification` with required
-reviewers and allow only branch `release-1.7` and tags `v1.7.*`. Store an npm
-credential with CI publish access to the `@zengrid` scope as an environment
-secret. Enter the token only at the hidden prompt.
+Use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with
+GitHub-hosted runners. Restrict the GitHub environment `commercial-certification`
+to branch `release-1.7` and tags `v1.7.*` and configure required reviewers.
+Only the protected job can request an OIDC identity. It runs Node 24 and npm
+11.21.3 and needs no stored npm token.
+
+For each existing package, add GitHub Actions in npm's trusted publisher settings.
+With npm 11.21.3, package write access and 2FA, the equivalent command for Core is
 
 ```sh
-gh secret set NPM_TOKEN -R zengrid-dev/zengrid --env commercial-certification
+npm trust github @zengrid/core --repo zengrid-dev/zengrid --file publish.yml \
+  --env commercial-certification --allow-publish
 ```
+
+Check existing settings with `npm trust list @zengrid/core` before adding a publisher.
+Complete the first trusted publish within npm's two-day validation window.
+If the configuration expires, re-create it before the next release.
 
 1. Review the workflow commit and the `community` artifact from that run.
    On the private host, use a clean checkout of the same commit. For a branch
@@ -73,9 +82,24 @@ gh secret set NPM_TOKEN -R zengrid-dev/zengrid --env commercial-certification
    `ZENGRID_CERTIFIED_RELEASE` to the digest issued for this commit and these
    archives. Keep all commercial code and test evidence on the private host.
 3. Approve the waiting deployment once the suites and all 14 consumers pass.
-   GitHub checks the ref, certification, archive integrity and npm authentication,
+   GitHub checks the ref, certification and archive integrity,
    then uploads Shared, Engine, Core, Angular and React in order. It creates the
    GitHub release at the tested commit using the Core version tag.
+
+### First publication of a package name
+
+npm requires a package to exist before a maintainer can register a trusted
+publisher. For a new name, the job waits up to 15 minutes at that package.
+During that window use an interactive npm login with 2FA to publish the
+corresponding `.tgz` from the approved artifact on the private host. For example,
+
+```sh
+npm publish dist/release/zengrid-engine-0.1.0.tgz --access public --ignore-scripts
+```
+
+The job checks the published integrity before advancing to dependents. Add the
+trusted publisher for the new name before its next release. Future versions use
+OIDC directly.
 
 If an upload fails, fix the cause and re-run failed jobs on the same run to reuse
 the tested archives. An upload is skipped when both the version and the archive integrity match npm. Different
